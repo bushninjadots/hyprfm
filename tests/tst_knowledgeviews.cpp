@@ -18,6 +18,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include "viewharness.h"
+#include "models/knowledgequerymodel.h"
 #include "models/bookmarkmodel.h"
 #include "models/devicemodel.h"
 #include "models/recentfilesmodel.h"
@@ -294,6 +295,81 @@ public:
     }
 signals:
     void metadataReady(int requestId, const QString &path, const QVariantMap &metadata);
+};
+
+// Stands in for KnowledgeQueryModel: same role ids and names (taken from the
+// real enum, so the views' role table is checked), same QML properties.
+class QueryStub : public QAbstractListModel
+{
+    Q_OBJECT
+    Q_PROPERTY(QVariantMap query MEMBER m_query NOTIFY queryChanged)
+    Q_PROPERTY(QString viewType MEMBER m_viewType NOTIFY viewTypeChanged)
+    Q_PROPERTY(bool loading MEMBER m_loading NOTIFY loadingChanged)
+    Q_PROPERTY(QString error MEMBER m_error NOTIFY errorChanged)
+    Q_PROPERTY(int count READ count NOTIFY countChanged)
+
+public:
+    QList<QVariantMap> list;
+    QVariantMap m_query;
+    QString m_viewType = QStringLiteral("list");
+    bool m_loading = false;
+    QString m_error;
+    int refreshes = 0;
+
+    int count() const { return int(list.size()); }
+    int rowCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : int(list.size()); }
+    QVariant data(const QModelIndex &index, int role) const override
+    {
+        if (!index.isValid() || index.row() >= list.size())
+            return {};
+        const QVariantMap &r = list.at(index.row());
+        switch (role) {
+        case KnowledgeQueryModel::PathRole: return r.value("path");
+        case KnowledgeQueryModel::NameRole: return QFileInfo(r.value("path").toString()).fileName();
+        case KnowledgeQueryModel::RatingRole: return r.value("rating", 0);
+        case KnowledgeQueryModel::TagsRole: return r.value("tags", QVariantList());
+        case KnowledgeQueryModel::ValuesRole: return r.value("values", QVariantMap());
+        case KnowledgeQueryModel::MissingRole: return r.value("missing", false);
+        case KnowledgeQueryModel::MimeTypeRole: return r.value("mime", QStringLiteral("text/plain"));
+        case KnowledgeQueryModel::MTimeMsRole: return r.value("mtime", 0.0);
+        default: return {};
+        }
+    }
+    QHash<int, QByteArray> roleNames() const override
+    {
+        return {{KnowledgeQueryModel::PathRole, "path"}, {KnowledgeQueryModel::NameRole, "name"},
+                {KnowledgeQueryModel::RatingRole, "rating"}, {KnowledgeQueryModel::TagsRole, "tags"},
+                {KnowledgeQueryModel::ValuesRole, "values"}, {KnowledgeQueryModel::MissingRole, "missing"},
+                {KnowledgeQueryModel::MimeTypeRole, "mimeType"}, {KnowledgeQueryModel::MTimeMsRole, "mtimeMs"}};
+    }
+    void setRows(const QList<QVariantMap> &rows)
+    {
+        beginResetModel();
+        list = rows;
+        endResetModel();
+        emit countChanged();
+    }
+    // Mirrors a write into the rows, as fileKnowledgeChanged would.
+    void applyValue(const QString &path, const QString &key, const QVariant &value)
+    {
+        for (int i = 0; i < list.size(); ++i) {
+            if (list[i].value("path").toString() != path)
+                continue;
+            QVariantMap values = list[i].value("values").toMap();
+            if (value.isNull()) values.remove(key); else values[key] = value;
+            list[i]["values"] = values;
+            emit dataChanged(index(i, 0), index(i, 0));
+        }
+    }
+    Q_INVOKABLE void refresh() { ++refreshes; }
+    Q_INVOKABLE void loadMore() {}
+
+signals:
+    void queryChanged();
+    void viewTypeChanged();
+    void loadingChanged();
+    void errorChanged();
+    void countChanged();
 };
 
 class TestKnowledgeViews : public QObject
@@ -1116,6 +1192,7 @@ private:
         QTemporaryDir moduleDir;
         QObject owner;
         KnowledgeStub knowledge;
+        QueryStub query;
         QQmlApplicationEngine engine;
         QQuickWindow *window = nullptr;
 
@@ -1200,6 +1277,7 @@ private:
             ctx->setContextProperty("dependencies", new DependencyChecker(&owner));
             ctx->setContextProperty("sessionState", new SessionState(&owner));
             ctx->setContextProperty("knowledge", &knowledge);
+            ctx->setContextProperty("knowledgeQuery", &query);
             engine.load(QUrl::fromLocalFile(QStringLiteral(TEST_SOURCE_DIR "/src/qml/Main.qml")));
             if (engine.rootObjects().isEmpty())
                 return false;
@@ -1609,6 +1687,336 @@ private slots:
         QTRY_COMPARE(reduced.evaluate().toBool(), true);
         QCOMPARE(capped.evaluate().toInt(), 150);
         QCOMPARE(closedOffset(), 0.0);                        // reduced: fade only
+    }
+    // ── Task 8: board, calendar, gallery ──────────────────────────────────
+private:
+    struct KView {
+        ViewHarness h;
+        KnowledgeStub stub;
+        QueryStub query;
+        QQuickItem *root = nullptr;
+        bool load(const QString &qml)
+        {
+            if (!h.load(qml, "harnessModel"))
+                return false;
+            root = h.view.rootObject();
+            root->setProperty("service", QVariant::fromValue(static_cast<QObject *>(&stub)));
+            root->setProperty("queryModel", QVariant::fromValue(static_cast<QObject *>(&query)));
+            return true;
+        }
+        QString status(const char *name) const
+        {
+            QQuickItem *s = ViewHarness::findItem(root, QString::fromLatin1(name));
+            return s ? s->property("text").toString() : QString();
+        }
+    };
+    static QVariantList statusOptions()
+    {
+        return {QVariantMap{{"value", "todo"}, {"label", "Todo"}, {"slot", 0}},
+                QVariantMap{{"value", "doing"}, {"label", "Doing"}, {"slot", 1}},
+                QVariantMap{{"value", "done"}, {"label", "Done"}, {"slot", 2}}};
+    }
+    static QVariantMap fileRow(const QString &path, const QVariantMap &values = {}, const QString &mime = "text/plain")
+    {
+        return {{"path", path}, {"values", values}, {"mime", mime}, {"rating", 0}, {"tags", QVariantList()}};
+    }
+
+private slots:
+
+    void testBoardGroupsByStatusWithNoStatusFirst()
+    {
+        KView v;
+        v.stub.definitions = {textDef("priority", "Priority", "enum", statusOptions()),
+                              textDef("status", "Status", "enum", statusOptions())};
+        v.query.setRows({fileRow("/w/a.txt", {{"status", "todo"}}), fileRow("/w/b.txt"),
+                         fileRow("/w/c.txt", {{"status", "done"}}), fileRow("/w/d.txt", {{"status", "todo"}})});
+        QVERIFY(v.load("src/qml/knowledge/KnowledgeBoardView.qml"));
+        QTRY_COMPARE(v.root->property("columns").toList().size(), 4);
+        const QVariantList cols = v.root->property("columns").toList();
+        QCOMPARE(v.root->property("groupKey").toString(), QStringLiteral("status"));   // status wins over the first enum
+        QCOMPARE(cols[0].toMap().value("label").toString(), QStringLiteral("No status"));
+        QCOMPARE(cols[0].toMap().value("cards").toList().size(), 1);
+        QCOMPARE(cols[1].toMap().value("label").toString(), QStringLiteral("Todo"));
+        QCOMPARE(cols[1].toMap().value("cards").toList().size(), 2);
+        QCOMPARE(cols[3].toMap().value("cards").toList().size(), 1);
+
+        // Fixed card height and a hairline border on every card (R9).
+        const int h = v.root->property("cardHeight").toInt();
+        for (const QString p : {"/w/a.txt", "/w/b.txt", "/w/c.txt", "/w/d.txt"}) {
+            QQuickItem *card = nullptr;
+            QTRY_VERIFY((card = v.h.item("boardCard:" + p)));
+            QCOMPARE(int(card->height()), h);
+            QVERIFY(card->property("border").value<QObject *>()->property("width").toInt() >= 1);
+            QVERIFY(accessibleName(card).startsWith(QFileInfo(p).fileName()));
+        }
+        QCOMPARE(accessibleName(v.h.item("boardColumn1")), QStringLiteral("Todo, 2 files"));
+    }
+
+    void testBoardKeysMoveFocusAndCards()
+    {
+        KView v;
+        v.stub.definitions = {textDef("status", "Status", "enum", statusOptions())};
+        v.query.setRows({fileRow("/w/a.txt", {{"status", "todo"}}), fileRow("/w/b.txt", {{"status", "todo"}}),
+                         fileRow("/w/c.txt", {{"status", "done"}})});
+        QVERIFY(v.load("src/qml/knowledge/KnowledgeBoardView.qml"));
+        QTRY_COMPARE(v.root->property("columns").toList().size(), 4);
+        v.root->forceActiveFocus();
+        v.root->setProperty("focusedPath", "/w/a.txt");
+
+        QTest::keyClick(&v.h.view, Qt::Key_Down);                          // within the column
+        QCOMPARE(v.root->property("focusedPath").toString(), QStringLiteral("/w/b.txt"));
+        QTest::keyClick(&v.h.view, Qt::Key_Right);                         // the empty Doing column takes focus
+        QTest::keyClick(&v.h.view, Qt::Key_Right);
+        QCOMPARE(v.root->property("focusedPath").toString(), QStringLiteral("/w/c.txt"));
+        QTest::keyClick(&v.h.view, Qt::Key_Left);
+        QTest::keyClick(&v.h.view, Qt::Key_Left);
+        QCOMPARE(v.root->property("focusedPath").toString(), QStringLiteral("/w/a.txt"));
+
+        // Alt+Shift+Right moves the focused card one column: one write, one report.
+        QTest::keyClick(&v.h.view, Qt::Key_Right, Qt::AltModifier | Qt::ShiftModifier);
+        QCOMPARE(v.stub.callCount("setValue|"), 1);
+        QVERIFY(v.stub.calls.contains("setValue|/w/a.txt|status|doing"));
+        QCOMPARE(v.root->property("focusedPath").toString(), QStringLiteral("/w/a.txt"));   // focus follows
+        QCOMPARE(v.root->property("focusedSpot").toMap().value("col").toInt(), 2);
+        QTRY_COMPARE(v.status("boardStatus"), QStringLiteral("Status Doing applied to 1 file"));
+        v.query.applyValue("/w/a.txt", "status", "doing");
+        QTRY_VERIFY(v.root->property("pending").toMap().isEmpty());
+        QCOMPARE(v.root->property("focusedSpot").toMap().value("col").toInt(), 2);
+
+        // Alt+Shift+Left twice: back to Todo, then to No status (a clear).
+        QTest::keyClick(&v.h.view, Qt::Key_Left, Qt::AltModifier | Qt::ShiftModifier);
+        QTest::keyClick(&v.h.view, Qt::Key_Left, Qt::AltModifier | Qt::ShiftModifier);
+        QVERIFY(v.stub.calls.contains("setValue|/w/a.txt|status|<clear>"));
+        QCOMPARE(v.root->property("focusedSpot").toMap().value("col").toInt(), 0);
+
+        // Space previews in board order.
+        QSignalSpy preview(v.root, SIGNAL(previewRequested(QString,QVariant)));
+        QTest::keyClick(&v.h.view, Qt::Key_Space);
+        QCOMPARE(preview.count(), 1);
+        QCOMPARE(preview.at(0).at(0).toString(), QStringLiteral("/w/a.txt"));
+    }
+
+    void testBoardDragWritesOneValuePerCardAndReportsOnce()
+    {
+        KView v;
+        v.stub.definitions = {textDef("status", "Status", "enum", statusOptions())};
+        v.query.setRows({fileRow("/w/a.txt", {{"status", "todo"}}), fileRow("/w/b.txt", {{"status", "todo"}}),
+                         fileRow("/w/c.txt")});
+        QVERIFY(v.load("src/qml/knowledge/KnowledgeBoardView.qml"));
+        QTRY_VERIFY(v.h.item("boardCard:/w/a.txt"));
+        QQuickItem *a = v.h.item("boardCard:/w/a.txt");
+        QQuickItem *b = v.h.item("boardCard:/w/b.txt");
+        QQuickItem *done = v.h.item("boardColumn2");   // Doing; Done is off the 900 px window
+        QVERIFY(a && b && done);
+
+        QTest::mouseClick(&v.h.view, Qt::LeftButton, Qt::NoModifier, a->mapToScene(QPointF(40, 20)).toPoint());
+        QTest::mouseClick(&v.h.view, Qt::LeftButton, Qt::ControlModifier, b->mapToScene(QPointF(40, 20)).toPoint());
+
+        const QPoint from = b->mapToScene(QPointF(60, 30)).toPoint();
+        const QPoint to = done->mapToScene(QPointF(done->width() / 2, done->height() / 2)).toPoint();
+        QTest::mousePress(&v.h.view, Qt::LeftButton, Qt::NoModifier, from);
+        for (int i = 1; i <= 12; ++i)
+            QTest::mouseMove(&v.h.view, from + (to - from) * i / 12, 10);
+        QTRY_VERIFY(v.root->property("dragging").toBool());
+        QTest::mouseRelease(&v.h.view, Qt::LeftButton, Qt::NoModifier, to);
+
+        QTRY_COMPARE(v.stub.callCount("setValue|"), 2);
+        QVERIFY(v.stub.calls.contains("setValue|/w/a.txt|status|doing"));
+        QVERIFY(v.stub.calls.contains("setValue|/w/b.txt|status|doing"));
+        QTRY_COMPARE(v.status("boardStatus"), QStringLiteral("Status Doing applied to 2 files"));
+        QVERIFY(!v.root->property("dragging").toBool());
+    }
+
+    void testBoardIsReadOnlyForRemoteAndShowsEmptyStates()
+    {
+        KView v;
+        v.stub.definitions = {textDef("status", "Status", "enum", statusOptions())};
+        v.query.setRows({fileRow("/w/a.txt", {{"status", "todo"}})});
+        QVERIFY(v.load("src/qml/knowledge/KnowledgeBoardView.qml"));
+        v.root->setProperty("readOnlyReason", "knowledge isn't stored for remote locations");
+        QTRY_VERIFY(v.h.item("boardCard:/w/a.txt"));
+        QTRY_VERIFY(v.h.item("boardReadOnly")->isVisible());
+        v.root->forceActiveFocus();
+        QTest::keyClick(&v.h.view, Qt::Key_Right, Qt::AltModifier | Qt::ShiftModifier);
+        QCOMPARE(v.stub.callCount("setValue|"), 0);
+        QVERIFY(v.status("boardStatus").startsWith("[!] Read-only"));
+
+        // No enum property: the create prompt.
+        KView e;
+        QVERIFY(e.load("src/qml/knowledge/KnowledgeBoardView.qml"));
+        QTRY_COMPARE(e.status("boardStateText"), QStringLiteral("Group files by a status. Create one?"));
+        QVERIFY(e.h.item("boardCreateStatus")->isVisible());
+        // A load error replaces it.
+        e.query.m_error = "disk I/O error";
+        emit e.query.errorChanged();
+        QTRY_VERIFY(e.status("boardStateText").startsWith("[!] Couldn't load the board"));
+    }
+
+    void testCalendarGridTodayWeekendsAndMore()
+    {
+        KView v;
+        const QString today = QDate::currentDate().toString(Qt::ISODate);
+        v.stub.definitions = {textDef("due", "Due", "date")};
+        QList<QVariantMap> rows;
+        for (int i = 0; i < 5; ++i)
+            rows << fileRow(QStringLiteral("/w/t%1.txt").arg(i), {{"due", today}});
+        v.query.setRows(rows);
+        QVERIFY(v.load("src/qml/knowledge/KnowledgeCalendarView.qml"));
+        QTRY_VERIFY(v.h.item("calendarGrid")->isVisible());
+        QTRY_VERIFY(v.h.item("calendarDay:" + today));
+        QCOMPARE(v.root->property("cells").toList().size(), 42);
+        QQuickItem *cell = v.h.item("calendarDay:" + today);
+        // Today: ring + bold number + the word "Today", not colour alone.
+        QQuickItem *badge = ViewHarness::findItem(cell, "dayBadge");
+        QCOMPARE(badge->property("border").value<QObject *>()->property("width").toInt(), 2);
+        QVERIFY(ViewHarness::findItem(cell, "todayLabel")->isVisible());
+        QVERIFY(accessibleName(cell).contains("today"));
+        // Three names, then "+2 more".
+        QQuickItem *more = ViewHarness::findItem(cell, "calendarMore");
+        QVERIFY(more && more->isVisible());
+        QCOMPARE(more->property("text").toString(), QStringLiteral("+2 more"));
+
+        // Weekend cells carry a shape mark and say so.
+        int weekendCells = 0;
+        for (const QVariant &c : v.root->property("cells").toList()) {
+            QQuickItem *dayCell = v.h.item("calendarDay:" + c.toMap().value("date").toString());
+            QQuickItem *mark = ViewHarness::findItem(dayCell, "weekendMark");
+            if (mark && mark->isVisible()) {
+                ++weekendCells;
+                QVERIFY(accessibleName(dayCell).contains("weekend"));
+            }
+        }
+        QVERIFY(weekendCells >= 6);
+    }
+
+    void testCalendarKeysDropAndReadOnlySource()
+    {
+        KView v;
+        const QDate today = QDate::currentDate();
+        v.stub.definitions = {textDef("due", "Due", "date")};
+        v.query.setRows({fileRow("/w/a.txt", {{"due", today.toString(Qt::ISODate)}}), fileRow("/w/b.txt")});
+        QVERIFY(v.load("src/qml/knowledge/KnowledgeCalendarView.qml"));
+        QTRY_VERIFY(v.h.item("calendarGrid")->isVisible());
+        v.root->forceActiveFocus();
+
+        QTest::keyClick(&v.h.view, Qt::Key_Right);
+        QCOMPARE(v.root->property("focusedDate").toString(), today.addDays(1).toString(Qt::ISODate));
+        QTest::keyClick(&v.h.view, Qt::Key_Down);
+        QCOMPARE(v.root->property("focusedDate").toString(), today.addDays(8).toString(Qt::ISODate));
+        QTest::keyClick(&v.h.view, Qt::Key_PageDown);
+        QCOMPARE(v.root->property("month").toInt(), today.addDays(8).addMonths(1).month() - 1);
+        QTest::keyClick(&v.h.view, Qt::Key_T);
+        QCOMPARE(v.root->property("focusedDate").toString(), today.toString(Qt::ISODate));
+        QTest::keyClick(&v.h.view, Qt::Key_Return);                       // the day list
+        QTRY_VERIFY(v.h.item("calendarDayList")->isVisible());
+        QTest::keyClick(&v.h.view, Qt::Key_Escape);
+        QTRY_VERIFY(!v.h.item("calendarDayList")->isVisible());
+        QTRY_VERIFY(v.root->hasActiveFocus());
+
+        // Dropping on a day sets the date-only value: one write, one report.
+        const QString target = today.addDays(3).toString(Qt::ISODate);
+        QVariant n;
+        QMetaObject::invokeMethod(v.root, "dropOnDay", Q_RETURN_ARG(QVariant, n),
+                                  Q_ARG(QVariant, QVariantList{"/w/b.txt"}), Q_ARG(QVariant, target));
+        QCOMPARE(n.toInt(), 1);
+        QVERIFY(v.stub.calls.contains("setValue|/w/b.txt|due|" + target));
+        QTRY_COMPARE(v.status("calendarStatus"), QStringLiteral("Due %1 applied to 1 file").arg(target));
+
+        // The Modified source is read-only: the drop is refused with the reason.
+        v.root->setProperty("sourceKey", "mtime");
+        QMetaObject::invokeMethod(v.root, "dropOnDay", Q_RETURN_ARG(QVariant, n),
+                                  Q_ARG(QVariant, QVariantList{"/w/a.txt"}), Q_ARG(QVariant, target));
+        QCOMPARE(n.toInt(), 0);
+        QCOMPARE(v.stub.callCount("setValue|"), 1);
+        QCOMPARE(v.status("calendarStatus"), QStringLiteral("[!] Modified date can't be changed here"));
+    }
+
+    void testCalendarWithoutADatePropertyShowsTheEmptyState()
+    {
+        KView v;
+        v.query.setRows({fileRow("/w/a.txt")});
+        QVERIFY(v.load("src/qml/knowledge/KnowledgeCalendarView.qml"));
+        QTRY_COMPARE(v.status("calendarStateText"), QStringLiteral("No date property yet. Add one to plan files by date."));
+        QVERIFY(!v.h.item("calendarGrid")->isVisible());
+        QVERIFY(v.h.item("calendarUseModified")->isVisible());
+    }
+
+    void testGalleryRequestsPreviewsOnlyForVisibleCards()
+    {
+        KView v;
+        v.stub.definitions = {textDef("shot", "Shot on", "date")};
+        QList<QVariantMap> rows;
+        for (int i = 0; i < 400; ++i) {
+            QVariantMap r = fileRow(QStringLiteral("/w/img%1.png").arg(i, 3, 10, QLatin1Char('0')),
+                                    {{"shot", "2026-11-0" + QString::number(1 + i % 9)}}, "image/png");
+            r["rating"] = i % 6;
+            rows << r;
+        }
+        v.query.setRows(rows);
+        QVERIFY(v.load("src/qml/knowledge/KnowledgeGalleryView.qml"));
+        QQuickItem *grid = v.h.item("galleryGrid");
+        QTRY_COMPARE(grid->property("count").toInt(), 400);
+        QTRY_VERIFY(v.root->property("previewRequests").toInt() > 0);
+        QTest::qWait(400);                      // let any cache-buffer delegates appear
+        const int requests = v.root->property("previewRequests").toInt();
+        const int perRow = int(grid->width() / grid->property("cellWidth").toReal());
+        const int rowsShown = int(grid->height() / grid->property("cellHeight").toReal()) + 2;
+        QVERIFY2(requests <= perRow * rowsShown, qPrintable(QString::number(requests)));
+
+        // S / M / L and captions.
+        const int medium = v.root->property("cellSize").toInt();
+        v.root->setProperty("size", "L");
+        QVERIFY(v.root->property("cellSize").toInt() > medium);
+        v.root->forceActiveFocus();
+        QTest::keyClick(&v.h.view, Qt::Key_Minus, Qt::ControlModifier);
+        QTest::keyClick(&v.h.view, Qt::Key_Minus, Qt::ControlModifier);
+        QCOMPARE(v.root->property("size").toString(), QStringLiteral("S"));
+        QTRY_VERIFY(v.h.item("galleryCard:/w/img001.png"));
+        QQuickItem *caption = ViewHarness::findItem(v.h.item("galleryCard:/w/img001.png"), "galleryCaption");
+        QVERIFY(caption && caption->property("text").toString().contains("2026-11-02"));
+
+        // Arrows move in gallery order; Space previews with that order.
+        QTest::keyClick(&v.h.view, Qt::Key_Right);
+        QCOMPARE(grid->property("currentIndex").toInt(), 1);
+        QSignalSpy preview(v.root, SIGNAL(previewRequested(QString,QVariant)));
+        QTest::keyClick(&v.h.view, Qt::Key_Space);
+        QCOMPARE(preview.count(), 1);
+        QCOMPARE(preview.at(0).at(0).toString(), QStringLiteral("/w/img001.png"));
+        const QVariantList order = preview.at(0).at(1).toList();
+        QCOMPARE(order.size(), 400);
+        QCOMPARE(order.at(2).toString(), QStringLiteral("/w/img002.png"));
+    }
+
+    void testCtrl456SwitchKnowledgeViewsInTheWindow()
+    {
+        App app;
+        QVERIFY(app.load());
+        app.knowledge.definitions = {textDef("status", "Status", "enum", statusOptions())};
+        QTest::qWait(200);
+        QTest::keyClick(app.window, Qt::Key_4, Qt::ControlModifier);
+        QTRY_COMPARE(app.query.m_viewType, QStringLiteral("board"));
+        QCOMPARE(app.query.refreshes, 1);
+        const QVariantList clauses = app.query.m_query.value("all").toList();
+        QCOMPARE(clauses.size(), 1);
+        QCOMPARE(clauses.at(0).toMap().value("op").toString(), QStringLiteral("prefix"));
+        QVERIFY(clauses.at(0).toMap().value("value").toString().endsWith("/"));
+        QTRY_VERIFY(app.item("knowledgeBoardView"));
+        QQuickItem *board = app.item("knowledgeBoardView");
+        QTRY_VERIFY(board->isVisible());
+        QTRY_VERIFY(inside(app.window->activeFocusItem(), board));
+
+        QTest::keyClick(app.window, Qt::Key_5, Qt::ControlModifier);       // another view keeps the query
+        QTRY_COMPARE(app.query.m_viewType, QStringLiteral("calendar"));
+        QTRY_VERIFY(app.item("knowledgeCalendarView"));
+        QTest::keyClick(app.window, Qt::Key_5, Qt::ControlModifier);       // same key: back to files
+        QTRY_COMPARE(app.query.m_viewType, QStringLiteral("list"));
+
+        QTest::keyClick(app.window, Qt::Key_6, Qt::ControlModifier);
+        QTRY_VERIFY(app.item("knowledgeGalleryView"));
+        QTest::keyClick(app.window, Qt::Key_3, Qt::ControlModifier);       // a file view leaves it
+        QTRY_COMPARE(app.query.m_viewType, QStringLiteral("list"));
+        QQuickItem *view = app.activeSubView();
+        QTRY_VERIFY(view && view->isVisible());
     }
 };
 

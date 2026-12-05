@@ -3510,6 +3510,84 @@ ApplicationWindow {
         }
     }
 
+    // ── Knowledge views (Task 8): Ctrl+4 board, Ctrl+5 calendar, Ctrl+6 gallery
+    // The shared knowledgeQuery model carries the view type; FileViewContainer
+    // shows the matching view over the file views. Entering from the file
+    // view scopes the query to the active folder (and below); a saved view
+    // that set its own query keeps it. The same key again, or Ctrl+1/2/3,
+    // goes back to the file view.
+    readonly property var knowledgeQueryModel: typeof knowledgeQuery !== "undefined" ? knowledgeQuery : null
+    property bool knowledgeFolderScoped: false
+    readonly property string knowledgeFolder: root.panePath(root.activePane)
+
+    function knowledgeFolderQuery(path) {
+        const folder = String(path || "").replace(/\/+$/, "")
+        return { version: 1, all: [{ field: "path", op: "prefix", value: folder + "/" }] }
+    }
+    function setKnowledgeView(type) {
+        const m = root.knowledgeQueryModel
+        if (!m)
+            return
+        if (m.viewType === type) {
+            m.viewType = "list"
+        } else {
+            if (m.viewType !== "board" && m.viewType !== "calendar" && m.viewType !== "gallery") {
+                m.query = root.knowledgeFolderQuery(root.knowledgeFolder)
+                root.knowledgeFolderScoped = true
+            }
+            m.viewType = type
+            m.refresh()
+        }
+        root.scheduleActivePaneFocus()
+        Qt.callLater(function() {
+            const pane = root.activeFileView()
+            if (pane && pane.knowledgeActive && pane.knowledgeViewItem)
+                pane.knowledgeViewItem.forceActiveFocus()
+        })
+    }
+    onKnowledgeFolderChanged: {
+        const m = root.knowledgeQueryModel
+        if (m && root.knowledgeFolderScoped && m.viewType !== "list") {
+            m.query = root.knowledgeFolderQuery(root.knowledgeFolder)
+            m.refresh()
+        }
+    }
+
+    Shortcut {
+        sequence: config.shortcutMap["knowledge_board"] || "Ctrl+4"
+        onActivated: root.setKnowledgeView("board")
+    }
+    Shortcut {
+        sequence: config.shortcutMap["knowledge_calendar"] || "Ctrl+5"
+        onActivated: root.setKnowledgeView("calendar")
+    }
+    Shortcut {
+        sequence: config.shortcutMap["knowledge_gallery"] || "Ctrl+6"
+        onActivated: root.setKnowledgeView("gallery")
+    }
+    // Ctrl+1/2/3 (or the toolbar) picking a file view leaves the knowledge view.
+    Connections {
+        target: tabModel.activeTab
+        ignoreUnknownSignals: true
+        function onViewModeChanged() {
+            if (root.knowledgeQueryModel && root.knowledgeQueryModel.viewType !== "list")
+                root.knowledgeQueryModel.viewType = "list"
+        }
+    }
+    // Space in a knowledge view previews in that view's order.
+    Connections {
+        target: root.activeFileView()
+        ignoreUnknownSignals: true
+        function onKnowledgePreviewRequested(path, orderedPaths) {
+            root.showQuickPreview(path)
+            if (root.quickPreview)
+                root.quickPreview.directoryFiles = orderedPaths
+        }
+        function onKnowledgePropertyRequested(key, valueType) {
+            root.setInspectorOpen(true)
+        }
+    }
+
     // ── Page editor (Ctrl+Shift+P; Ctrl+Shift+M inside cycles Edit/Preview/Split)
     // Wide windows: the editor takes the inspector dock's place at half the
     // window. Narrow: a full overlay. Esc closes and focus returns to the file.

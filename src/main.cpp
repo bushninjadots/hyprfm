@@ -53,6 +53,7 @@
 #include "services/previewservice.h"
 #include "services/metadataextractor.h"
 #include "services/knowledgeservice.h"
+#include "models/knowledgequerymodel.h"
 #include "services/diskusageservice.h"
 #include "services/remoteaccessservice.h"
 #include "services/rcloneservice.h"
@@ -1011,6 +1012,9 @@ int main(int argc, char *argv[])
     shared->setContextProperty("previewService", previewService);
     shared->setContextProperty("metadataExtractor", metadataExtractor);
     shared->setContextProperty("knowledge", knowledge);
+    // Board / calendar / gallery and saved views read rows from this model.
+    // Task 7b adds the same property; keep one when merging.
+    shared->setContextProperty("knowledgeQuery", new KnowledgeQueryModel(knowledge, &app));
     shared->setContextProperty("diskUsageService", diskUsageService);
     shared->setContextProperty("remoteAccessService", remoteAccessService);
     shared->setContextProperty("rcloneService", rcloneService);
