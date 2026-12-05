@@ -106,6 +106,8 @@ FocusScope {
     // preview) cannot act while the list has focus.
     Keys.priority: Keys.BeforeItem
     Keys.onShortcutOverride: (event) => {
+        if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+            return
         if (event.key === Qt.Key_Space || event.key === Qt.Key_Delete)
             event.accepted = true
     }

@@ -89,7 +89,9 @@ FocusScope {
     Keys.priority: Keys.BeforeItem
     Keys.onShortcutOverride: (event) => {
         // Only a focused chip consumes these; the text field keeps Backspace
-        // and Delete for editing.
+        // and Delete for editing. Modified keys keep their window meaning.
+        if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+            return
         if ((event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace) && root._chipFocused())
             event.accepted = true
     }

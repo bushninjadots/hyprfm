@@ -101,7 +101,10 @@ Item {
     Keys.onShortcutOverride: (event) => {
         if (root.editing)
             return
-        if (event.key === Qt.Key_Delete || (event.key === Qt.Key_Space && root.type === "boolean"))
+        if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+            return
+        if (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace
+                || (event.key === Qt.Key_Space && root.type === "boolean"))
             event.accepted = true
     }
     Keys.onPressed: (event) => {

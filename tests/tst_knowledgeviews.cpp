@@ -3296,6 +3296,89 @@ private slots:
         QTRY_VERIFY((pane = app.item("knowledgeFilePane")));
         QTRY_VERIFY(pane->property("paths").toList().contains(path));
     }
+
+    // Re-review 1/4: an inspector overlay must still describe the selected
+    // file (not fall through to the pane folder), while destructive shortcuts
+    // stay gated, and the selection status follows the overlay open/close.
+    void testInspectorOverlayKeepsTheSelectedFile()
+    {
+        App app;
+        app.useUndoProbe = true;
+        app.initialFilePath = app.home.path();
+        const QString path = app.home.filePath("overlay-selected.txt");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("selected");
+        file.close();
+        app.knowledge.addTagTo(path, "shown", 0);
+        QVERIFY(app.load());
+        QTRY_COMPARE(app.fileModel->rootPath(), app.home.path());
+        const int row = app.rowForPath(path);
+        QVERIFY(row >= 0);
+        QQuickItem *view = app.activeSubView();
+        QVERIFY(view);
+        view->setProperty("selectedIndices", QVariantList{row});
+        QVERIFY(QMetaObject::invokeMethod(app.window, "updateSelectionStatus"));
+        QCOMPARE(app.window->property("currentSelectedCount").toInt(), 1);
+
+        app.window->setProperty("inspectorLayoutOverride", QStringLiteral("overlay"));
+        app.window->setProperty("inspectorWidth", 280);
+        QTest::keyClick(app.window, Qt::Key_I, Qt::ControlModifier);
+        QTRY_VERIFY(app.window->property("inspectorOverlay").toBool());
+        QQuickItem *pane = nullptr;
+        QTRY_VERIFY((pane = app.item("knowledgeFilePane")));
+        QTRY_VERIFY(pane->property("paths").toList().contains(path));
+        QVERIFY(!pane->property("paths").toList().contains(QDir::homePath()));
+        QTRY_VERIFY(app.item("tagChip_shown"));
+        // The destructive gate stays on: the selection is hidden.
+        QCOMPARE(app.window->property("currentSelectedCount").toInt(), 0);
+        QVariant selected;
+        QVERIFY(QMetaObject::invokeMethod(app.window, "getSelectedPaths",
+            Q_RETURN_ARG(QVariant, selected), Q_ARG(QVariant, QStringLiteral("primary"))));
+        QVERIFY(selected.toStringList().isEmpty());
+        QTest::keyClick(app.window, Qt::Key_Delete);
+        QTest::qWait(100);
+        QCOMPARE(app.undoProbe.trashCalls, 0);
+        QVERIFY(QFileInfo::exists(path));
+
+        // Closing the overlay restores the status of the still-made selection.
+        QTest::keyClick(app.window, Qt::Key_I, Qt::ControlModifier);
+        QTRY_VERIFY(!app.window->property("inspectorOpen").toBool());
+        QTRY_COMPARE(app.window->property("currentSelectedCount").toInt(), 1);
+    }
+
+    // Re-review 2: a filter-activated list is folder-scoped; navigating to
+    // another folder retires it instead of showing folder A's rows over B.
+    void testFilterListIsRetiredAfterFolderNavigation()
+    {
+        App app;
+        app.initialFilePath = app.home.path();
+        QVERIFY(QDir(app.home.path()).mkdir("folder-b"));
+        app.knowledge.definitions = {textDef("status", "Status", "enum", statusOptions())};
+        app.query.setRows({taggedRow("/w/docs/a.txt", 1, 3)});
+        QVERIFY(app.load());
+        QTRY_COMPARE(app.fileModel->rootPath(), app.home.path());
+        QTest::qWait(200);
+
+        QVERIFY(QMetaObject::invokeMethod(app.window, "openSearch"));
+        QQuickItem *panel = nullptr;
+        QTRY_VERIFY((panel = app.item("filterPanel")));
+        QTRY_VERIFY(panel->property("propertyDefinitions").toList().size() >= 1);
+        panel->setProperty("propertyKey", QStringLiteral("status"));
+        panel->setProperty("propertyOperator", QStringLiteral("eq"));
+        panel->setProperty("propertyValue", QStringLiteral("todo"));
+        QVERIFY(QMetaObject::invokeMethod(panel, "applyPropertyFilter"));
+        QTRY_VERIFY(app.window->property("knowledgeViewActive").toBool());
+        QTRY_VERIFY(shown(app.item("knowledgeListView")));
+        QVERIFY(app.window->property("knowledgeFolderScoped").toBool());
+
+        QVERIFY(QMetaObject::invokeMethod(app.window, "navigateActivePaneTo",
+                                          Q_ARG(QVariant, app.home.filePath("folder-b"))));
+        QTRY_VERIFY(!app.window->property("knowledgeViewActive").toBool());
+        QTRY_VERIFY(!shown(app.item("knowledgeListView")));
+        QQuickItem *filesView = app.activeSubView();
+        QTRY_VERIFY(filesView && filesView->isVisible());
+    }
 };
 
 QTEST_MAIN(TestKnowledgeViews)

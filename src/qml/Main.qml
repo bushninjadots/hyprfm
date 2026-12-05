@@ -1180,10 +1180,12 @@ ApplicationWindow {
     }
 
     // ── Helper: collect selected file paths from active view ─────────────────
-    function getSelectedPaths(pane) {
+    // The raw accessors ignore fileSelectionHidden: the inspector and page
+    // editor still describe the selection the user made before an overlay
+    // covered it. Destructive actions must keep using the gated versions, so
+    // Delete can never act on a selection the user cannot see.
+    function rawSelectedPaths(pane) {
         var paths = []
-        if (root.fileSelectionHidden)
-            return paths
 
         var targetPane = pane || activePane
         var view = fileViewForPane(targetPane)
@@ -1202,10 +1204,8 @@ ApplicationWindow {
         return paths
     }
 
-    function getSelectedItems(pane) {
+    function rawSelectedItems(pane) {
         var items = []
-        if (root.fileSelectionHidden)
-            return items
 
         var targetPane = pane || activePane
         var view = fileViewForPane(targetPane)
@@ -1224,6 +1224,18 @@ ApplicationWindow {
                 items.push({ path: fp, isDir: isDirectoryFromModel(model, row) })
         }
         return items
+    }
+
+    function getSelectedPaths(pane) {
+        if (root.fileSelectionHidden)
+            return []
+        return root.rawSelectedPaths(pane)
+    }
+
+    function getSelectedItems(pane) {
+        if (root.fileSelectionHidden)
+            return []
+        return root.rawSelectedItems(pane)
     }
 
     function currentOrSelectedDirectoryPath() {
@@ -3488,7 +3500,7 @@ ApplicationWindow {
             const focused = root.knowledgeFocusedPath()
             return focused ? [focused] : []
         }
-        var items = root.getSelectedItems(root.activePane)
+        var items = root.rawSelectedItems(root.activePane)
         if (items.length > 0)
             return items.map(function(item) { return item.path })
         var path = root.selectedOrCurrentPropertiesPath()
@@ -3548,6 +3560,9 @@ ApplicationWindow {
     readonly property bool fileSelectionHidden: root.knowledgeOverlayActive
         || (root.pageEditorOpen && root.pageEditorOverlay)
         || (root.inspectorOpen && root.inspectorOverlay)
+    // Opening or closing an overlay changes whether the selection may be
+    // acted on, so the status bar must follow those transitions too.
+    onFileSelectionHiddenChanged: root.updateSelectionStatus()
 
     // The knowledge view covering the active pane (board / calendar / gallery /
     // list), or null. Its focusedPath is what Ctrl+I and Ctrl+Shift+P target.
@@ -3609,9 +3624,18 @@ ApplicationWindow {
     }
     onKnowledgeFolderChanged: {
         const m = root.knowledgeQueryModel
-        if (m && root.knowledgeFolderScoped && m.viewType !== "list") {
+        if (!m || !root.knowledgeFolderScoped)
+            return
+        if (m.viewType !== "list") {
             m.query = root.knowledgeFolderQuery(root.knowledgeFolder)
             m.refresh()
+        } else if (root.knowledgeViewActive) {
+            // A folder-triggered list (Filter Apply) is scoped to the folder it
+            // was opened in. Like a folder-scoped saved view, it no longer
+            // applies after navigation, so close it instead of showing stale
+            // rows over the new folder.
+            root.knowledgeFolderScoped = false
+            root.deactivateKnowledgeListView()
         }
     }
 
@@ -3760,7 +3784,7 @@ ApplicationWindow {
                 return focused
             return ""
         }
-        var items = root.getSelectedItems(root.activePane)
+        var items = root.rawSelectedItems(root.activePane)
         if (items.length === 1)
             return items[0].path
         return root.selectedOrCurrentPropertiesPath() || ""
@@ -5036,6 +5060,9 @@ ApplicationWindow {
             savedViewsBar.currentQuery = { version: 1, all: clauses }
             knowledgeQuery.query = savedViewsBar.queryForCurrentScope()
             knowledgeQuery.refresh()
+            // queryForCurrentScope prefixes the folder when the bar's scope is
+            // "This folder"; remember that so navigation can retire the list.
+            root.knowledgeFolderScoped = savedViewsBar.scopeChoice === "folder"
             if (typeof savedViews !== "undefined" && savedViews)
                 savedViews.modified = true
             // A filter applied from the file view would otherwise change only
