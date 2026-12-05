@@ -57,6 +57,15 @@ target_include_directories(tst_knowledgequerymodel PRIVATE ${CMAKE_SOURCE_DIR}/s
 target_link_libraries(tst_knowledgequerymodel PRIVATE Qt6::Test Qt6::Core Qt6::Sql)
 add_test(NAME tst_knowledgequerymodel COMMAND tst_knowledgequerymodel)
 
+# Upgrade smoke (Task 10): fresh profile, empty v0 database, an existing
+# profile that only has settings/bookmarks, and a future user_version.
+add_executable(tst_knowledgemigration tst_knowledgemigration.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/knowledgestore.cpp
+)
+target_include_directories(tst_knowledgemigration PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(tst_knowledgemigration PRIVATE Qt6::Test Qt6::Core Qt6::Sql)
+add_test(NAME tst_knowledgemigration COMMAND tst_knowledgemigration)
+
 add_executable(tst_tabmodel tst_tabmodel.cpp
     ${CMAKE_SOURCE_DIR}/src/models/tabmodel.cpp
     ${CMAKE_SOURCE_DIR}/src/models/tablistmodel.cpp
@@ -485,3 +494,6 @@ qt_add_resources(tst_knowledgeviews "knowledgeviews_logo"
     BASE "${CMAKE_SOURCE_DIR}/dist"
     FILES "${CMAKE_SOURCE_DIR}/dist/io.github.soyeb_jim285.HyprFM.svg")
 add_test(NAME tst_knowledgeviews COMMAND tst_knowledgeviews)
+# The inspector harness loads Main.qml and can flake on real window activation
+# under a compositor; sibling QML harnesses run on the offscreen QPA too.
+set_tests_properties(tst_knowledgeviews PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

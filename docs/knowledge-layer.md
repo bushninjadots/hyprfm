@@ -131,6 +131,53 @@ instead of sliding, tag chips fade instead of scaling, and Quick Preview opens
 without zoom. Colour changes, focus rings and progress bars stay as they are.
 Setting `animations_enabled = false` turns reduced motion on as well.
 
+## Performance (10k / 100k)
+
+Measured with the developer benchmark on this project's Debug build (Qt 6.12,
+SQLite via `QSQLITE`, 12-core machine, WAL, page size 50). Each query is the
+store's full path — `COUNT(*)` plus one page of 50 rows with tags, values and
+page counts — repeated 20 times after two warm-ups; the table shows the median.
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTS=ON \
+      -DHYPRFM_TERMINAL=OFF -DHYPRFM_BUILD_BENCHMARKS=ON
+cmake --build build --target knowledge-benchmark --parallel
+./build/knowledge-benchmark 10000    # or 100000
+```
+
+| Query (page 50) | 10k total | 10k median | 100k total | 100k median |
+|---|---|---|---|---|
+| Full list, page 1 | 10 000 | 3.8 ms | 100 000 | 6.1 ms |
+| Full list, page 10 | 10 000 | 4.0 ms | 100 000 | 6.2 ms |
+| Tag `has` (`bench-tag-3`) | 2 500 | 7.6 ms | 25 000 | 44.5 ms |
+| Property `eq` (`category = beta`) | 3 333 | 8.4 ms | 33 333 | 51.4 ms |
+| Property date range (two `EXISTS`) | 2 968 | 10.8 ms | 29 044 | 76.1 ms |
+
+Peak RSS (`VmHWM`): **18.2 MiB** at 10k, **18.3 MiB** at 100k. Seeding the
+throwaway database took 0.28 s / 3.4 s (100k rows, ~10 MiB / ~100 MiB, four
+typed values and two tags per file).
+
+`EXPLAIN QUERY PLAN` shows:
+
+- The full list walks `files` in `path_key` order through the unique index; no
+  sort step and no table scan.
+- Tag and property filters are compiled as a correlated `EXISTS` per file, so
+  the plan scans all `files` and probes `file_tags` / `file_values` by primary
+  key. The dedicated `file_tags_tag_file`, `file_values_text`,
+  `file_values_number` and `file_values_date` indexes exist but are **not used
+  by these shapes**; cost is linear in the number of files, not in the number
+  of matches. That is why the selective queries get slower at 100k while page
+  1 stays flat.
+- Turning those filters into a join/`IN` against the indexed value tables (or
+  adding `(property_id, value_type, file_id)` covering indexes) would let a
+  selective tag/property query start from the match set. That is a query
+  compiler/schema change, deliberately not made in this gate; the numbers above
+  are the baseline to compare against.
+
+Do not turn these into assertions: CI machines vary too much. The benchmark is
+never registered with CTest and is off by default
+(`-DHYPRFM_BUILD_BENCHMARKS=ON` opts in).
+
 ## Troubleshooting
 
 | Symptom | Likely cause / fix |
