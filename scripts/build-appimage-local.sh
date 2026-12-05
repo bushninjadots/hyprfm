@@ -51,6 +51,12 @@ QT_LIB_DIR="$($QMAKE_BIN -query QT_INSTALL_LIBS)"
 
 mkdir -p "$TOOLS_DIR"
 
+# The knowledge store needs Qt6 Sql's QSQLITE driver, and only that one:
+# linuxdeploy-plugin-qt would try every driver in sqldrivers/ and fail on the
+# first whose client library is missing (Firebird, MySQL, ODBC, PostgreSQL).
+# Deploy against a Qt plugin overlay whose sqldrivers/ holds only QSQLITE.
+QMAKE_DEPLOY="$("$ROOT_DIR/packaging/qt-sqlite-only.sh" "$QMAKE_BIN" "$TOOLS_DIR/qt-sqlite-only")"
+
 LINUXDEPLOY="$TOOLS_DIR/linuxdeploy-x86_64.AppImage"
 LINUXDEPLOY_QT="$TOOLS_DIR/linuxdeploy-plugin-qt-x86_64.AppImage"
 
@@ -102,7 +108,7 @@ cmake --build "$BUILD_DIR" --parallel "$JOBS"
 DESTDIR="$APPDIR" cmake --install "$BUILD_DIR"
 install -m755 "$ROOT_DIR/dist/AppRun" "$APPDIR/AppRun"
 
-export QMAKE="$QMAKE_BIN"
+export QMAKE="$QMAKE_DEPLOY"
 export QML_SOURCES_PATHS="$ROOT_DIR/src/qml"
 export NO_STRIP="${NO_STRIP:-1}"
 export PATH="$TOOLS_DIR:$PATH"
@@ -215,6 +221,7 @@ fi
 # `linuxdeploy --output appimage`: that redeploys and copies the pruned host
 # libraries back. appimagetool comes from the checksummed linuxdeploy.
 "$ROOT_DIR/scripts/prune-appdir.sh" "$APPDIR"
+"$ROOT_DIR/packaging/check-sqldrivers.sh" "$APPDIR"
 rm -rf "$TOOLS_DIR/squashfs-root"
 (cd "$TOOLS_DIR" && "$LINUXDEPLOY" --appimage-extract >/dev/null)
 ARCH=x86_64 "$TOOLS_DIR/squashfs-root/plugins/linuxdeploy-plugin-appimage/appimagetool-prefix/AppRun" \
