@@ -56,6 +56,7 @@ private slots:
     void invalidAstSurfacesError();
     void savedViewsLoadInOrder();
     void savedViewsCrudAndScope();
+    void savedViewsFailureSurfacesError();
     void savedViewsSignalPropagationAndActiveState();
 };
 
@@ -82,6 +83,9 @@ void TestKnowledgeQueryModel::rolesAndCount()
 
     KnowledgeQueryModel model(&service);
     QSignalSpy countChanged(&model, &KnowledgeQueryModel::countChanged);
+    QSignalSpy aboutInserted(&model, &QAbstractItemModel::rowsAboutToBeInserted);
+    QSignalSpy inserted(&model, &QAbstractItemModel::rowsInserted);
+    QSignalSpy reset(&model, &QAbstractItemModel::modelReset);
     model.setQuery(QVariantMap());
     model.refresh();
     QTRY_COMPARE(model.count(), 1);
@@ -89,6 +93,9 @@ void TestKnowledgeQueryModel::rolesAndCount()
     QVERIFY(!model.loading());
     QVERIFY(model.error().isEmpty());
     QVERIFY(countChanged.count() >= 1);
+    QCOMPARE(reset.count(), 1);
+    QCOMPARE(inserted.count(), 0);
+    QCOMPARE(aboutInserted.count(), 0);
 
     const QHash<int, QByteArray> roles = model.roleNames();
     for (const QByteArray &role : {QByteArray("path"), QByteArray("name"),
@@ -135,21 +142,33 @@ void TestKnowledgeQueryModel::resetOnQueryChange()
     seedFile(service, finished, &operations, second, 5);
 
     KnowledgeQueryModel model(&service);
+    QSignalSpy aboutInserted(&model, &QAbstractItemModel::rowsAboutToBeInserted);
+    QSignalSpy inserted(&model, &QAbstractItemModel::rowsInserted);
+    QSignalSpy reset(&model, &QAbstractItemModel::modelReset);
     model.setQuery(QVariantMap());
     model.refresh();
     QTRY_COMPARE(model.count(), 2);
     QCOMPARE(model.rowCount(), 2);
+    QCOMPARE(reset.count(), 1);
+    QCOMPARE(inserted.count(), 0);
+    QCOMPARE(aboutInserted.count(), 0);
 
     model.setQuery(ratingClause(QStringLiteral("eq"), 5));
     QCOMPARE(model.rowCount(), 0);
     QCOMPARE(model.count(), 0);
     QVERIFY(model.error().isEmpty());
     QVERIFY(!model.loading());
+    QCOMPARE(reset.count(), 2);
+    QCOMPARE(inserted.count(), 0);
+    QCOMPARE(aboutInserted.count(), 0);
 
     model.refresh();
     QTRY_COMPARE(model.count(), 1);
     QCOMPARE(model.rowCount(), 1);
     QCOMPARE(model.data(model.index(0, 0), KnowledgeQueryModel::RatingRole).toInt(), 5);
+    QCOMPARE(reset.count(), 3);
+    QCOMPARE(inserted.count(), 0);
+    QCOMPARE(aboutInserted.count(), 0);
 }
 
 void TestKnowledgeQueryModel::staleResultIsDiscarded()
@@ -164,6 +183,9 @@ void TestKnowledgeQueryModel::staleResultIsDiscarded()
     seedFile(service, finished, &operations, dir.filePath(QStringLiteral("five.txt")), 5);
 
     KnowledgeQueryModel model(&service);
+    QSignalSpy aboutInserted(&model, &QAbstractItemModel::rowsAboutToBeInserted);
+    QSignalSpy inserted(&model, &QAbstractItemModel::rowsInserted);
+    QSignalSpy reset(&model, &QAbstractItemModel::modelReset);
     model.setQuery(QVariantMap());
     model.refresh();
     // Change the query and queue a second refresh before the event loop has
@@ -175,6 +197,10 @@ void TestKnowledgeQueryModel::staleResultIsDiscarded()
     QCOMPARE(model.rowCount(), 1);
     QCOMPARE(model.data(model.index(0, 0), KnowledgeQueryModel::NameRole).toString(),
              QStringLiteral("five.txt"));
+    // Only the current generation resets the model; the stale one does neither.
+    QCOMPARE(reset.count(), 1);
+    QCOMPARE(inserted.count(), 0);
+    QCOMPARE(aboutInserted.count(), 0);
 }
 
 void TestKnowledgeQueryModel::paginationAndFetchMore()
@@ -192,6 +218,9 @@ void TestKnowledgeQueryModel::paginationAndFetchMore()
     }
 
     KnowledgeQueryModel model(&service);
+    QSignalSpy aboutInserted(&model, &QAbstractItemModel::rowsAboutToBeInserted);
+    QSignalSpy inserted(&model, &QAbstractItemModel::rowsInserted);
+    QSignalSpy reset(&model, &QAbstractItemModel::modelReset);
     model.setPageSize(2);
     QCOMPARE(model.pageSize(), 2);
     model.setQuery(QVariantMap());
@@ -199,15 +228,28 @@ void TestKnowledgeQueryModel::paginationAndFetchMore()
     QTRY_COMPARE(model.count(), 5);
     QCOMPARE(model.rowCount(), 2);
     QVERIFY(model.canFetchMore(QModelIndex()));
+    QCOMPARE(reset.count(), 1);
+    QCOMPARE(inserted.count(), 0);
+    QCOMPARE(aboutInserted.count(), 0);
 
     model.loadMore();
     QTRY_COMPARE(model.rowCount(), 4);
     QVERIFY(model.canFetchMore(QModelIndex()));
     QCOMPARE(model.count(), 5);
+    QCOMPARE(reset.count(), 1);
+    QCOMPARE(inserted.count(), 1);
+    QCOMPARE(aboutInserted.count(), 1);
+    QCOMPARE(inserted.first().at(1).toInt(), 2);
+    QCOMPARE(inserted.first().at(2).toInt(), 3);
 
     model.fetchMore(QModelIndex());
     QTRY_COMPARE(model.rowCount(), 5);
     QVERIFY(!model.canFetchMore(QModelIndex()));
+    QCOMPARE(reset.count(), 1);
+    QCOMPARE(inserted.count(), 2);
+    QCOMPARE(aboutInserted.count(), 2);
+    QCOMPARE(inserted.last().at(1).toInt(), 4);
+    QCOMPARE(inserted.last().at(2).toInt(), 4);
 
     for (int row = 0; row < 5; ++row) {
         QCOMPARE(model.data(model.index(row, 0), KnowledgeQueryModel::PathRole).toString(),
@@ -386,6 +428,50 @@ void TestKnowledgeQueryModel::savedViewsCrudAndScope()
     QTRY_COMPARE(model.count(), 1);
     QCOMPARE(model.rowForId(baseId), -1);
     QVERIFY(model.error().isEmpty());
+}
+
+void TestKnowledgeQueryModel::savedViewsFailureSurfacesError()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    KnowledgeService service(dir.filePath(QStringLiteral("knowledge.sqlite")));
+    QTRY_VERIFY(service.ready());
+    QSignalSpy finished(&service, &KnowledgeService::operationFinished);
+    int operations = 0;
+    service.saveView({{QStringLiteral("name"), QStringLiteral("Base")},
+                      {QStringLiteral("view_type"), QStringLiteral("list")}});
+    QVERIFY(waitForOperation(finished, ++operations));
+
+    SavedViewsModel model(&service);
+    QTRY_COMPARE(model.count(), 1);
+    QSignalSpy errorChanged(&model, &SavedViewsModel::errorChanged);
+
+    const int invalidSave = model.saveView({{QStringLiteral("name"), QStringLiteral("Broken")},
+                                            {QStringLiteral("view_type"),
+                                             QStringLiteral("timeline")}});
+    QVERIFY(invalidSave > 0);
+    QTRY_VERIFY(!model.error().isEmpty());
+    QVERIFY(model.error().contains(QStringLiteral("view type"), Qt::CaseInsensitive));
+    QVERIFY(errorChanged.count() >= 1);
+    QCOMPARE(model.count(), 1);
+    QCOMPARE(model.data(model.index(0, 0), SavedViewsModel::NameRole).toString(),
+             QStringLiteral("Base"));
+
+    const int missingDelete = model.removeView(QStringLiteral("no-such-view"));
+    QVERIFY(missingDelete > 0);
+    QTRY_VERIFY(model.error().contains(QStringLiteral("no saved view"),
+                                       Qt::CaseInsensitive));
+    QCOMPARE(model.count(), 1);
+    QCOMPARE(model.data(model.index(0, 0), SavedViewsModel::NameRole).toString(),
+             QStringLiteral("Base"));
+
+    // The model remains usable after both failures.
+    model.saveView({{QStringLiteral("name"), QStringLiteral("Recovered")},
+                    {QStringLiteral("view_type"), QStringLiteral("gallery")}});
+    QTRY_COMPARE(model.count(), 2);
+    QTRY_VERIFY(model.error().isEmpty());
+    QVERIFY(model.rowForId(model.data(model.index(1, 0),
+                                      SavedViewsModel::ViewIdRole).toString()) >= 0);
 }
 
 void TestKnowledgeQueryModel::savedViewsSignalPropagationAndActiveState()
