@@ -1,0 +1,780 @@
+// Knowledge inspector (Task 5): the pane and its editors against a stub of the
+// async "knowledge" service, plus the Main.qml wiring (Ctrl+I, Ctrl+Shift+I,
+// Esc focus return, read-only gating) in the whole-window harness.
+//
+// Edits are deliberately not UndoManager steps (it is file-operation-only), so
+// nothing here asserts an undo step: a bulk edit is one service request per
+// path and one "applied to N files" line.
+#include <QTest>
+#include <QSignalSpy>
+#include <QTimer>
+#include <QRegularExpression>
+#include <QQmlExpression>
+#include <QQmlApplicationEngine>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include "viewharness.h"
+#include "models/bookmarkmodel.h"
+#include "models/devicemodel.h"
+#include "models/recentfilesmodel.h"
+#include "models/searchproxymodel.h"
+#include "models/searchresultsmodel.h"
+#include "models/tablistmodel.h"
+#include "providers/iconprovider.h"
+#include "providers/pdfpreviewprovider.h"
+#include "providers/thumbnailprovider.h"
+#include "services/clipboardmanager.h"
+#include "services/dependencychecker.h"
+#include "services/diskusageservice.h"
+#include "services/draghelper.h"
+#include "services/fileoperations.h"
+#include "services/metadataextractor.h"
+#include "services/previewservice.h"
+#include "services/remoteaccessservice.h"
+#include "services/rcloneservice.h"
+#include "services/runtimefeaturesservice.h"
+#include "services/searchservice.h"
+#include "services/sessionstate.h"
+#include "services/undomanager.h"
+
+// Same QML surface as KnowledgeService; answers asynchronously like the real
+// worker, keeps rows in memory and records every write.
+class KnowledgeStub : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(bool ready READ ready NOTIFY databaseReadyChanged)
+    Q_PROPERTY(QString error READ error NOTIFY databaseErrorChanged)
+
+public:
+    bool m_ready = true;
+    QString m_error;
+    QHash<QString, QVariantMap> rows;
+    QVariantList definitions;
+    QStringList calls;
+    QSet<QString> failPaths;
+    int knowledgeRequests = 0;
+    int nextId = 0;
+
+    bool ready() const { return m_ready; }
+    QString error() const { return m_error; }
+    void setReady(bool ready, const QString &error = {})
+    {
+        m_ready = ready;
+        m_error = error;
+        emit databaseErrorChanged();
+        emit databaseReadyChanged();
+    }
+
+    QVariantMap &row(const QString &path)
+    {
+        if (!rows.contains(path)) {
+            rows.insert(path, QVariantMap{{"known", true}, {"path", path}, {"pathKey", path},
+                                          {"rating", 0}, {"tags", QVariantList()},
+                                          {"tag_names", QVariantList()}, {"values", QVariantMap()},
+                                          {"pageCount", 0}, {"missing", false}});
+        }
+        return rows[path];
+    }
+    void addTagTo(const QString &path, const QString &tag, int slot)
+    {
+        QVariantMap &r = row(path);
+        QVariantList tags = r.value("tags").toList();
+        tags << QVariantMap{{"tag_id", "t-" + tag.toLower()}, {"name", tag}, {"color_slot", slot < 0 ? 2 : slot}};
+        QVariantList names = r.value("tag_names").toList();
+        names << tag;
+        r["tags"] = tags;
+        r["tag_names"] = names;
+    }
+    void setValueOn(const QString &path, const QString &key, const QVariant &value)
+    {
+        QVariantMap &r = row(path);
+        QVariantMap values = r.value("values").toMap();
+        if (value.isValid() && !value.isNull())
+            values[key] = value;
+        else
+            values.remove(key);
+        r["values"] = values;
+    }
+    int callCount(const QString &prefix) const
+    {
+        return int(std::count_if(calls.cbegin(), calls.cend(),
+                                 [&](const QString &c) { return c.startsWith(prefix); }));
+    }
+
+    Q_INVOKABLE int setRating(const QString &path, int rating)
+    {
+        return write(path, QStringLiteral("setRating|%1|%2").arg(path).arg(rating),
+                     [=] { row(path)["rating"] = rating; });
+    }
+    Q_INVOKABLE int addTag(const QString &path, const QString &tag, int slot = -1)
+    {
+        return write(path, QStringLiteral("addTag|%1|%2").arg(path, tag), [=] { addTagTo(path, tag, slot); });
+    }
+    Q_INVOKABLE int removeTag(const QString &path, const QString &tag)
+    {
+        return write(path, QStringLiteral("removeTag|%1|%2").arg(path, tag), [=] {
+            QVariantMap &r = row(path);
+            QVariantList tags, names;
+            for (const QVariant &t : r.value("tags").toList())
+                if (t.toMap().value("name").toString().compare(tag, Qt::CaseInsensitive) != 0) {
+                    tags << t;
+                    names << t.toMap().value("name");
+                }
+            r["tags"] = tags;
+            r["tag_names"] = names;
+        });
+    }
+    Q_INVOKABLE int setTagColor(const QString &tagId, int slot)
+    {
+        return write({}, QStringLiteral("setTagColor|%1|%2").arg(tagId).arg(slot), [] {});
+    }
+    Q_INVOKABLE int defineProperty(const QString &key, const QString &label, const QString &type,
+                                   const QVariantList &options = {})
+    {
+        return write({}, QStringLiteral("defineProperty|%1|%2").arg(key, type), [=] {
+            for (QVariant &d : definitions)
+                if (d.toMap().value("key") == key) {
+                    d = QVariantMap{{"key", key}, {"label", label}, {"value_type", type}, {"options", options}};
+                    return;
+                }
+            definitions << QVariantMap{{"key", key}, {"label", label}, {"value_type", type}, {"options", options}};
+        });
+    }
+    Q_INVOKABLE int setValue(const QString &path, const QString &key, const QVariant &value)
+    {
+        const QString shown = value.isValid() && !value.isNull() ? value.toString() : QStringLiteral("<clear>");
+        return write(path, QStringLiteral("setValue|%1|%2|%3").arg(path, key, shown),
+                     [=] { setValueOn(path, key, value); });
+    }
+    Q_INVOKABLE int savePage(const QString &path, const QString &)
+    {
+        return write(path, QStringLiteral("savePage|%1").arg(path), [] {});
+    }
+    Q_INVOKABLE int requestKnowledge(const QStringList &paths)
+    {
+        const int id = ++nextId;
+        ++knowledgeRequests;
+        QVariantList out;
+        for (const QString &p : paths)
+            out << row(p);
+        QTimer::singleShot(0, this, [=] { emit knowledgeBatchReady(id, out); });
+        return id;
+    }
+    Q_INVOKABLE int requestPropertyDefinitions()
+    {
+        const int id = ++nextId;
+        const QVariantList out = definitions;
+        QTimer::singleShot(0, this, [=] { emit definitionsReady(id, out); });
+        return id;
+    }
+    Q_INVOKABLE int requestSavedViews()
+    {
+        const int id = ++nextId;
+        QTimer::singleShot(0, this, [=] { emit savedViewsReady(id, {}); });
+        return id;
+    }
+
+signals:
+    void fileKnowledgeChanged(const QString &pathKey);
+    void savedViewsChanged();
+    void propertyDefinitionsChanged();
+    void databaseReadyChanged();
+    void databaseErrorChanged();
+    void operationFinished(int requestId, bool ok, const QString &error);
+    void knowledgeBatchReady(int requestId, const QVariantList &rows);
+    void savedViewsReady(int requestId, const QVariantList &rows);
+    void definitionsReady(int requestId, const QVariantList &rows);
+
+private:
+    int write(const QString &path, const QString &call, const std::function<void()> &apply)
+    {
+        const int id = ++nextId;
+        calls << call;
+        const bool ok = !failPaths.contains(path);
+        if (ok)
+            apply();
+        QTimer::singleShot(0, this, [=] {
+            emit operationFinished(id, ok, ok ? QString() : QStringLiteral("disk full"));
+        });
+        return id;
+    }
+};
+
+// QTest::keyClicks() only exists for widgets.
+static void typeText(QWindow *window, const QString &text)
+{
+    for (const QChar c : text)
+        QTest::keyClick(window, c.toLatin1());
+}
+
+static QVariantMap textDef(const QString &key, const QString &label, const QString &type,
+                           const QVariantList &options = {})
+{
+    return {{"key", key}, {"label", label}, {"value_type", type}, {"options", options}};
+}
+
+class TestKnowledgeViews : public QObject
+{
+    Q_OBJECT
+
+    // The pane on its own, with the stub as its service.
+    struct Pane {
+        ViewHarness h;
+        KnowledgeStub stub;
+        QQuickItem *root = nullptr;
+        QStringList paths;
+
+        bool load(int fileCount = 1)
+        {
+            QStringList names;
+            for (int i = 0; i < fileCount; ++i)
+                names << QStringLiteral("f%1.txt").arg(i, 2, 10, QLatin1Char('0'));
+            h.files.createFiles(names);
+            for (const QString &n : names)
+                paths << h.files.path() + "/" + n;
+            if (!h.load(QStringLiteral("src/qml/knowledge/KnowledgeFilePane.qml"), "harnessModel"))
+                return false;
+            root = h.view.rootObject();
+            return root != nullptr;
+        }
+        void start()
+        {
+            root->setProperty("service", QVariant::fromValue(static_cast<QObject *>(&stub)));
+            QVariantList list;
+            for (const QString &p : paths)
+                list << p;
+            root->setProperty("paths", list);
+        }
+        bool loaded() const { return root->property("rows").toList().size() == paths.size(); }
+        QQuickItem *item(const QString &name) { return h.item(name); }
+        QString status() const
+        {
+            QQuickItem *s = ViewHarness::findItem(root, QStringLiteral("inspectorStatus"));
+            return s ? s->property("text").toString() : QString();
+        }
+    };
+
+    static bool inside(QQuickItem *item, QQuickItem *ancestor)
+    {
+        for (QQuickItem *p = item; p; p = p->parentItem())
+            if (p == ancestor)
+                return true;
+        return false;
+    }
+
+    static QString accessibleName(QQuickItem *item)
+    {
+        QQmlContext *ctx = qmlContext(item);
+        if (!ctx)
+            return {};
+        QQmlExpression expr(ctx, item, QStringLiteral("Accessible.name"));
+        return expr.evaluate().toString();
+    }
+
+private slots:
+    void testSingleFileShowsStoredKnowledge()
+    {
+        Pane p;
+        QVERIFY(p.load(1));
+        p.stub.row(p.paths[0])["rating"] = 3;
+        p.stub.addTagTo(p.paths[0], "work", 4);
+        p.stub.definitions << textDef("notes", "Notes", "text");
+        p.stub.setValueOn(p.paths[0], "notes", "draft");
+        p.start();
+        QTRY_VERIFY(p.loaded());
+
+        QQuickItem *rating = p.item("inspectorRating");
+        QVERIFY(rating);
+        QCOMPARE(rating->property("value").toInt(), 3);
+        QCOMPARE(rating->property("valueText").toString(), QStringLiteral("3 of 5"));
+        QVERIFY(p.item("tagChip_work"));
+        QTRY_VERIFY(p.item("inspectorProperty_notes"));
+        QCOMPARE(p.item("inspectorProperty_notes")->property("value").toString(), QStringLiteral("draft"));
+        QCOMPARE(p.item("inspectorTitle")->property("text").toString(), QStringLiteral("f00.txt"));
+    }
+
+    void testManyFilesShowMixedValues()
+    {
+        Pane p;
+        QVERIFY(p.load(2));
+        p.stub.row(p.paths[0])["rating"] = 2;
+        p.stub.row(p.paths[1])["rating"] = 4;
+        p.stub.addTagTo(p.paths[0], "draft", 1);
+        p.stub.definitions << textDef("notes", "Notes", "text");
+        p.stub.setValueOn(p.paths[0], "notes", "a");
+        p.stub.setValueOn(p.paths[1], "notes", "b");
+        p.start();
+        QTRY_VERIFY(p.loaded());
+
+        QCOMPARE(p.item("inspectorTitle")->property("text").toString(), QStringLiteral("2 items"));
+        QQuickItem *rating = p.item("inspectorRating");
+        QVERIFY(rating->property("mixed").toBool());
+        QCOMPARE(rating->property("valueText").toString(), QStringLiteral("Mixed"));
+        QTRY_VERIFY(p.item("inspectorProperty_notes"));
+        QVERIFY(p.item("inspectorProperty_notes")->property("mixed").toBool());
+        QQuickItem *chip = p.item("tagChip_draft");
+        QVERIFY(chip);
+        QVERIFY(accessibleName(chip).contains(QStringLiteral("on 1 of 2 files")));
+    }
+
+    void testRatingKeysEditEveryFileAndReportOnce()
+    {
+        Pane p;
+        QVERIFY(p.load(12));
+        p.start();
+        QTRY_VERIFY(p.loaded());
+        QQuickItem *rating = p.item("inspectorRating");
+        rating->forceActiveFocus();
+        QTest::keyClick(&p.h.view, Qt::Key_4);
+
+        QCOMPARE(p.stub.callCount("setRating|"), 12);
+        for (const QString &path : p.paths)
+            QVERIFY(p.stub.calls.contains(QStringLiteral("setRating|%1|4").arg(path)));
+        QTRY_COMPARE(p.status(), QStringLiteral("Rating applied to 12 files"));
+        QTRY_COMPARE(rating->property("value").toInt(), 4);
+
+        // Clicking the current value clears it; 0 also clears from the keyboard.
+        QTest::keyClick(&p.h.view, Qt::Key_0);
+        QCOMPARE(p.stub.callCount("setRating|"), 24);
+        QVERIFY(p.stub.calls.last().endsWith(QStringLiteral("|0")));
+    }
+
+    void testFailedWriteRevertsAndSaysSo()
+    {
+        Pane p;
+        QVERIFY(p.load(3));
+        p.stub.failPaths.insert(p.paths[1]);
+        p.start();
+        QTRY_VERIFY(p.loaded());
+        p.item("inspectorRating")->forceActiveFocus();
+        QTest::keyClick(&p.h.view, Qt::Key_5);
+        QTRY_VERIFY(p.status().startsWith(QStringLiteral("[!] Couldn't save rating on 1 of 3 files")));
+        // The refresh after the batch shows the stored truth: mixed, not 5.
+        QTRY_VERIFY(p.item("inspectorRating")->property("mixed").toBool());
+    }
+
+    void testTagInputAddsAndRemovesWithKeys()
+    {
+        Pane p;
+        QVERIFY(p.load(2));
+        p.stub.addTagTo(p.paths[0], "work", 0);
+        p.stub.addTagTo(p.paths[1], "work", 0);
+        p.start();
+        QTRY_VERIFY(p.loaded());
+
+        QQuickItem *input = p.item("tagInput");
+        QVERIFY(input);
+        input->forceActiveFocus();
+        typeText(&p.h.view, "urgent");
+        QTest::keyClick(&p.h.view, Qt::Key_Return);
+        QCOMPARE(p.stub.callCount("addTag|"), 2);
+        QVERIFY(p.stub.calls.contains(QStringLiteral("addTag|%1|urgent").arg(p.paths[1])));
+        QTRY_VERIFY(ViewHarness::findItem(p.root, QStringLiteral("tagChip_urgent")));
+        QTRY_COMPARE(p.status(), QStringLiteral("Tag applied to 2 files"));
+
+        // Backspace on the empty field selects the last chip, a second removes it.
+        input->forceActiveFocus();
+        QTest::keyClick(&p.h.view, Qt::Key_Backspace);
+        QCOMPARE(p.stub.callCount("removeTag|"), 0);
+        QTest::keyClick(&p.h.view, Qt::Key_Backspace);
+        QCOMPARE(p.stub.callCount("removeTag|"), 2);
+        QVERIFY(p.stub.calls.last().endsWith(QStringLiteral("|urgent")));
+        QTRY_VERIFY(!ViewHarness::findItem(p.root, QStringLiteral("tagChip_urgent")));
+    }
+
+    void testStatusTextAndDateEdits()
+    {
+        Pane p;
+        QVERIFY(p.load(1));
+        p.stub.definitions << textDef("status", "Status", "enum",
+                                      {QVariantMap{{"value", "todo"}, {"label", "To do"}, {"slot", 0}},
+                                       QVariantMap{{"value", "done"}, {"label", "Done"}, {"slot", 1}}})
+                           << textDef("notes", "Notes", "text")
+                           << textDef("due", "Due", "date");
+        p.start();
+        QTRY_VERIFY(p.loaded());
+        QTRY_VERIFY(p.item("inspectorProperty_due"));
+        const QString path = p.paths[0];
+
+        // Status: the row's commit() is what the dropdown's onSelected calls.
+        QQuickItem *status = p.item("inspectorStatusRow");
+        QVERIFY(status && status->isVisible());
+        QMetaObject::invokeMethod(status, "commit", Q_ARG(QVariant, QVariant(QStringLiteral("done"))));
+        QVERIFY(p.stub.calls.contains(QStringLiteral("setValue|%1|status|done").arg(path)));
+
+        // Text: Enter edits, Enter commits.
+        QQuickItem *notes = p.item("inspectorProperty_notes");
+        notes->forceActiveFocus();
+        QTest::keyClick(&p.h.view, Qt::Key_Return);
+        typeText(&p.h.view, "hello");
+        QTest::keyClick(&p.h.view, Qt::Key_Return);
+        QVERIFY(p.stub.calls.contains(QStringLiteral("setValue|%1|notes|hello").arg(path)));
+        QTRY_VERIFY(notes->hasActiveFocus());
+
+        // Esc before commit reverts the field and sends nothing.
+        const int before = p.stub.calls.size();
+        QTest::keyClick(&p.h.view, Qt::Key_Return);
+        typeText(&p.h.view, "zzz");
+        QTest::keyClick(&p.h.view, Qt::Key_Escape);
+        QCOMPARE(p.stub.calls.size(), before);
+        QVERIFY(notes->hasActiveFocus());
+        QTRY_COMPARE(notes->property("value").toString(), QStringLiteral("hello"));
+
+        // Date: typed ISO commits as ISO; Up steps a day.
+        QQuickItem *due = p.item("inspectorProperty_due");
+        due->forceActiveFocus();
+        QTest::keyClick(&p.h.view, Qt::Key_Return);
+        typeText(&p.h.view, "2026-12-24");
+        QTest::keyClick(&p.h.view, Qt::Key_Return);
+        QVERIFY(p.stub.calls.contains(QStringLiteral("setValue|%1|due|2026-12-24").arg(path)));
+        QTRY_COMPARE(due->property("value").toString(), QStringLiteral("2026-12-24"));
+        QTest::keyClick(&p.h.view, Qt::Key_Return);
+        QTest::keyClick(&p.h.view, Qt::Key_Up);
+        QTest::keyClick(&p.h.view, Qt::Key_Return);
+        QVERIFY(p.stub.calls.contains(QStringLiteral("setValue|%1|due|2026-12-25").arg(path)));
+
+        // "+3d" is accepted too.
+        QTest::keyClick(&p.h.view, Qt::Key_Return);
+        QTest::keyClick(&p.h.view, Qt::Key_A, Qt::ControlModifier);
+        typeText(&p.h.view, "+3d");
+        QTest::keyClick(&p.h.view, Qt::Key_Return);
+        const QString in3 = QDate::currentDate().addDays(3).toString(Qt::ISODate);
+        QVERIFY(p.stub.calls.contains(QStringLiteral("setValue|%1|due|%2").arg(path, in3)));
+
+        // Delete on a focused row clears the value.
+        notes->forceActiveFocus();
+        QTest::keyClick(&p.h.view, Qt::Key_Delete);
+        QVERIFY(p.stub.calls.contains(QStringLiteral("setValue|%1|notes|<clear>").arg(path)));
+    }
+
+    void testAddPropertyDefinesAndFocusesTheNewRow()
+    {
+        Pane p;
+        QVERIFY(p.load(1));
+        p.start();
+        QTRY_VERIFY(p.loaded());
+        QMetaObject::invokeMethod(p.root, "addProperty", Q_ARG(QVariant, QStringLiteral("Shot on")),
+                                  Q_ARG(QVariant, QStringLiteral("date")), Q_ARG(QVariant, QString()));
+        QVERIFY(p.stub.calls.contains(QStringLiteral("defineProperty|shot_on|date")));
+        // The pane reloads definitions on propertyDefinitionsChanged.
+        emit p.stub.propertyDefinitionsChanged();
+        QTRY_VERIFY(ViewHarness::findItem(p.root, QStringLiteral("inspectorProperty_shot_on")));
+        QTRY_VERIFY(inside(p.h.view.activeFocusItem(), p.item("inspectorProperty_shot_on")));
+    }
+
+    void testEscLeavesEditorThenAsksForFocusReturn()
+    {
+        Pane p;
+        QVERIFY(p.load(1));
+        p.stub.definitions << textDef("notes", "Notes", "text");
+        p.start();
+        QTRY_VERIFY(p.loaded());
+        QTRY_VERIFY(p.item("inspectorProperty_notes"));
+        QSignalSpy dismiss(p.root, SIGNAL(dismissRequested()));
+
+        QQuickItem *notes = p.item("inspectorProperty_notes");
+        notes->forceActiveFocus();
+        QTest::keyClick(&p.h.view, Qt::Key_Return);       // editing
+        QTest::keyClick(&p.h.view, Qt::Key_Escape);       // leaves the editor
+        QCOMPARE(dismiss.size(), 0);
+        QVERIFY(notes->hasActiveFocus());
+        QTest::keyClick(&p.h.view, Qt::Key_Escape);       // back to the view
+        QCOMPARE(dismiss.size(), 1);
+
+        p.item("inspectorRating")->forceActiveFocus();
+        QTest::keyClick(&p.h.view, Qt::Key_Escape);
+        QCOMPARE(dismiss.size(), 2);
+    }
+
+    void testEveryFocusableControlHasAnAccessibleName()
+    {
+        Pane p;
+        QVERIFY(p.load(1));
+        p.stub.addTagTo(p.paths[0], "work", 0);
+        p.stub.definitions << textDef("status", "Status", "enum",
+                                      {QVariantMap{{"value", "todo"}, {"label", "To do"}, {"slot", 0}}})
+                           << textDef("notes", "Notes", "text") << textDef("count", "Count", "number")
+                           << textDef("ok", "OK", "boolean") << textDef("due", "Due", "date");
+        p.start();
+        QTRY_VERIFY(p.loaded());
+        QTRY_VERIFY(p.item("inspectorProperty_due"));
+
+        QStringList unnamed;
+        int focusable = 0;
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *it) {
+            if (!it->isVisible())
+                return;
+            if (it->activeFocusOnTab()) {
+                ++focusable;
+                if (accessibleName(it).trimmed().isEmpty())
+                    unnamed << QStringLiteral("%1 (%2)").arg(it->objectName(), it->metaObject()->className());
+            }
+            for (QQuickItem *c : it->childItems())
+                walk(c);
+        };
+        walk(p.root);
+        QVERIFY2(focusable >= 8, qPrintable(QString::number(focusable)));
+        QVERIFY2(unnamed.isEmpty(), qPrintable(unnamed.join(", ")));
+
+        // Tab walks the pane without getting stuck in one control.
+        p.item("tagInput")->forceActiveFocus();
+        QSet<QQuickItem *> visited;
+        for (int i = 0; i < 12; ++i) {
+            visited.insert(p.h.view.activeFocusItem());
+            QTest::keyClick(&p.h.view, Qt::Key_Tab);
+        }
+        QVERIFY(visited.size() >= 6);
+    }
+
+    void testNoColourLiteralsInTheNewQml()
+    {
+        const QStringList files = {
+            "src/qml/knowledge/KnowledgeFilePane.qml", "src/qml/components/TagChipInput.qml",
+            "src/qml/components/RatingControl.qml", "src/qml/components/PropertyRow.qml",
+            "src/qml/components/DateField.qml"};
+        const QRegularExpression literal(
+            QStringLiteral(R"re(("#[0-9a-fA-F]{3,8}"|Qt\.(rgba|hsla|hsva|darker|lighter|tint)\s*\(|color:\s*"(?!transparent")[a-z]+"))re"));
+        for (const QString &rel : files) {
+            QFile f(QStringLiteral(TEST_SOURCE_DIR "/") + rel);
+            QVERIFY2(f.open(QIODevice::ReadOnly), qPrintable(rel));
+            const QString text = QString::fromUtf8(f.readAll());
+            const auto m = literal.match(text);
+            QVERIFY2(!m.hasMatch(), qPrintable(rel + ": " + m.captured(0)));
+        }
+        // The Main.qml block too.
+        QFile main(QStringLiteral(TEST_SOURCE_DIR "/src/qml/Main.qml"));
+        QVERIFY(main.open(QIODevice::ReadOnly));
+        const QString mainText = QString::fromUtf8(main.readAll());
+        const int from = mainText.indexOf(QStringLiteral("Knowledge inspector (Ctrl+I"));
+        const int to = mainText.indexOf(QStringLiteral("sequence: config.shortcutMap[\"new_tab\"]"), from);
+        QVERIFY(from > 0 && to > from);
+        QVERIFY(!literal.match(mainText.mid(from, to - from)).hasMatch());
+    }
+
+    void testReadOnlyPaneSendsNothing()
+    {
+        Pane p;
+        QVERIFY(p.load(1));
+        p.stub.definitions << textDef("notes", "Notes", "text");
+        p.root->setProperty("readOnly", true);
+        p.root->setProperty("readOnlyReason", QStringLiteral("knowledge isn't stored for items in the trash"));
+        p.start();
+        QTRY_VERIFY(p.loaded());
+        QTRY_VERIFY(p.item("inspectorProperty_notes"));
+
+        QQuickItem *banner = p.item("inspectorReadOnlyBanner");
+        QVERIFY(banner && banner->isVisible());
+        p.item("inspectorRating")->forceActiveFocus();
+        QTest::keyClick(&p.h.view, Qt::Key_4);
+        QQuickItem *notes = p.item("inspectorProperty_notes");
+        notes->forceActiveFocus();
+        QTest::keyClick(&p.h.view, Qt::Key_Return);
+        typeText(&p.h.view, "x");
+        QTest::keyClick(&p.h.view, Qt::Key_Return);
+        QTest::keyClick(&p.h.view, Qt::Key_Delete);
+        QVERIFY(!p.item("tagInput")->isVisible());
+        QVERIFY(!p.item("inspectorAddProperty")->isEnabled());
+        QMetaObject::invokeMethod(p.root, "applyEdit", Q_ARG(QVariant, QStringLiteral("rating")), Q_ARG(QVariant, 2));
+        QCOMPARE(p.stub.calls, QStringList());
+    }
+
+    void testUnavailableStoreDisablesEditing()
+    {
+        Pane p;
+        QVERIFY(p.load(1));
+        p.stub.setReady(false, QStringLiteral("the SQLite driver (QSQLITE) is not available"));
+        p.start();
+        QQuickItem *banner = p.item("inspectorReadOnlyBanner");
+        QTRY_VERIFY(banner && banner->isVisible());
+        QCOMPARE(p.stub.knowledgeRequests, 0);
+        p.item("inspectorRating")->forceActiveFocus();
+        QTest::keyClick(&p.h.view, Qt::Key_3);
+        QCOMPARE(p.stub.calls, QStringList());
+
+        p.stub.setReady(true);
+        QTRY_VERIFY(p.loaded());
+        QTRY_VERIFY(!banner->isVisible());
+    }
+
+    // ── Main.qml wiring ────────────────────────────────────────────────────
+private:
+    struct App {
+        QTemporaryDir home;
+        QTemporaryDir moduleDir;
+        QObject owner;
+        KnowledgeStub knowledge;
+        QQmlApplicationEngine engine;
+        QQuickWindow *window = nullptr;
+
+        bool load()
+        {
+            QDir().mkpath(moduleDir.path() + "/HyprFM");
+            QFile src(QStringLiteral(TEST_MODULE_DIR "/HyprFM/qmldir"));
+            QFile dst(moduleDir.path() + "/HyprFM/qmldir");
+            if (!src.open(QIODevice::ReadOnly) || !dst.open(QIODevice::WriteOnly))
+                return false;
+            for (const QByteArray &line : src.readAll().split('\n'))
+                if (!line.startsWith("prefer "))
+                    dst.write(line + '\n');
+            dst.close();
+            QFile::link(QStringLiteral(TEST_MODULE_DIR "/HyprFM/qml"), moduleDir.path() + "/HyprFM/qml");
+
+            if (QQuickStyle::name() != QStringLiteral("Basic")) QQuickStyle::setStyle("Basic");
+            const QString configDir = home.path() + "/.config/hyprfm";
+            QDir().mkpath(configDir);
+            const QStringList themeDirs {QStringLiteral(TEST_SOURCE_DIR "/themes")};
+            auto *config = new ConfigManager(configDir + "/config.toml", &owner, themeDirs);
+            auto *theme = new ThemeLoader(&owner);
+            theme->loadTheme(config->theme(), themeDirs);
+            auto *tabModel = new TabListModel(&owner);
+            auto *bookmarks = new BookmarkModel(&owner);
+            auto *fileOps = new FileOperations(&owner);
+            auto *undoManager = new UndoManager(fileOps, &owner);
+            auto *clipboard = new ClipboardManager(&owner);
+            auto *fsModel = new FileSystemModel(&owner);
+            fsModel->setRootPath(QStringLiteral(TEST_SOURCE_DIR "/src"));
+            auto *splitFsModel = new FileSystemModel(&owner);
+            auto *millerParentModel = new FileSystemModel(&owner);
+            auto *millerPreviewModel = new FileSystemModel(&owner);
+            auto *searchResults = new SearchResultsModel(&owner);
+            auto *searchProxy = new SearchProxyModel(&owner);
+            searchProxy->setSourceModel(searchResults);
+            auto *splitSearchResults = new SearchResultsModel(&owner);
+            auto *splitSearchProxy = new SearchProxyModel(&owner);
+            splitSearchProxy->setSourceModel(splitSearchResults);
+            auto *searchService = new SearchService(&owner);
+            searchService->setResultsModel(searchResults);
+            auto *splitSearchService = new SearchService(&owner);
+            splitSearchService->setResultsModel(splitSearchResults);
+            auto *previewService = new PreviewService(&owner);
+            auto *metadataExtractor = new MetadataExtractor(&owner);
+            previewService->setMetadataExtractor(metadataExtractor);
+            auto *iconProvider = new IconProvider(config->iconTheme());
+            engine.addImageProvider("thumbnail", new ThumbnailProvider);
+            engine.addImageProvider("icon", iconProvider);
+            engine.addImageProvider("pdfpreview", new PdfPreviewProvider);
+            auto *dragHelper = new DragHelper(iconProvider, &owner);
+
+            engine.addImportPath(moduleDir.path());
+            engine.addImportPath(QStringLiteral(TEST_SOURCE_DIR "/src/qml"));
+            QQmlContext *ctx = engine.rootContext();
+            ctx->setContextProperty("config", config);
+            ctx->setContextProperty("theme", theme);
+            ctx->setContextProperty("tabModel", tabModel);
+            ctx->setContextProperty("bookmarks", bookmarks);
+            ctx->setContextProperty("fileOps", fileOps);
+            ctx->setContextProperty("undoManager", undoManager);
+            ctx->setContextProperty("clipboard", clipboard);
+            ctx->setContextProperty("dragHelper", dragHelper);
+            ctx->setContextProperty("fsModel", fsModel);
+            ctx->setContextProperty("splitFsModel", splitFsModel);
+            ctx->setContextProperty("millerParentModel", millerParentModel);
+            ctx->setContextProperty("millerPreviewModel", millerPreviewModel);
+            ctx->setContextProperty("devices", new DeviceModel(&owner, true));
+            ctx->setContextProperty("recentFiles", new RecentFilesModel(configDir + "/recents.json", &owner));
+            ctx->setContextProperty("searchProxy", searchProxy);
+            ctx->setContextProperty("searchResults", searchResults);
+            ctx->setContextProperty("searchService", searchService);
+            ctx->setContextProperty("splitSearchProxy", splitSearchProxy);
+            ctx->setContextProperty("splitSearchResults", splitSearchResults);
+            ctx->setContextProperty("splitSearchService", splitSearchService);
+            ctx->setContextProperty("previewService", previewService);
+            ctx->setContextProperty("metadataExtractor", metadataExtractor);
+            ctx->setContextProperty("diskUsageService", new DiskUsageService(&owner));
+            ctx->setContextProperty("remoteAccessService", new RemoteAccessService(&owner));
+            ctx->setContextProperty("rcloneService", new RcloneService(&owner));
+            ctx->setContextProperty("runtimeFeatures", new RuntimeFeaturesService(&owner));
+            ctx->setContextProperty("dependencies", new DependencyChecker(&owner));
+            ctx->setContextProperty("sessionState", new SessionState(&owner));
+            ctx->setContextProperty("knowledge", &knowledge);
+            engine.load(QUrl::fromLocalFile(QStringLiteral(TEST_SOURCE_DIR "/src/qml/Main.qml")));
+            if (engine.rootObjects().isEmpty())
+                return false;
+            window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+            if (!window)
+                return false;
+            window->resize(1100, 700);
+            window->show();
+            return QTest::qWaitForWindowExposed(window);
+        }
+        QQuickItem *item(const QString &name) { return ViewHarness::findItem(window->contentItem(), name); }
+        QQuickItem *activeSubView()
+        {
+            QVariant ret;
+            QMetaObject::invokeMethod(window, "activeSubView", Q_RETURN_ARG(QVariant, ret));
+            return qobject_cast<QQuickItem *>(ret.value<QObject *>());
+        }
+    };
+
+private slots:
+    void testCtrlIOpensDocksAndEscReturnsFocus()
+    {
+        App app;
+        QVERIFY(app.load());
+        QTest::qWait(200);
+        QVERIFY(!app.item("knowledgeFilePane"));
+
+        QTest::keyClick(app.window, Qt::Key_I, Qt::ControlModifier);
+        QTRY_VERIFY(app.item("knowledgeFilePane"));
+        QQuickItem *pane = app.item("knowledgeFilePane");
+        QQuickItem *dock = app.item("inspectorDock");
+        QVERIFY(dock);
+        QTRY_VERIFY(dock->isVisible() && dock->width() > 0);
+        QVERIFY(!app.window->property("inspectorOverlay").toBool());
+        QTRY_VERIFY(inside(app.window->activeFocusItem(), pane));
+        QTRY_COMPARE(app.window->activeFocusItem()->objectName(), QStringLiteral("tagInput"));
+        QTRY_VERIFY(app.knowledge.knowledgeRequests > 0);
+
+        QTest::keyClick(app.window, Qt::Key_Escape);
+        QTRY_VERIFY(!inside(app.window->activeFocusItem(), pane));
+        QQuickItem *view = app.activeSubView();
+        QVERIFY(view);
+        QTRY_VERIFY(view->hasActiveFocus());
+        QVERIFY(app.window->property("inspectorOpen").toBool());     // the dock stays
+
+        // Ctrl+Shift+I flips to the overlay sheet; the dock gives its width back.
+        QTest::keyClick(app.window, Qt::Key_I, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(app.window->property("inspectorOverlay").toBool());
+        QTRY_VERIFY(!dock->isVisible());       // the layout skips it, so the view widens
+        QTest::keyClick(app.window, Qt::Key_I, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(!app.window->property("inspectorOverlay").toBool());
+
+        QTest::keyClick(app.window, Qt::Key_I, Qt::ControlModifier);
+        QTRY_VERIFY(!app.window->property("inspectorOpen").toBool());
+        QTRY_VERIFY(!dock->isVisible());
+    }
+
+    void testNarrowWindowUsesTheOverlay()
+    {
+        App app;
+        QVERIFY(app.load());
+        app.window->resize(640, 600);
+        QTRY_COMPARE(app.window->width(), 640);
+        QTest::keyClick(app.window, Qt::Key_I, Qt::ControlModifier);
+        QTRY_VERIFY(app.item("knowledgeFilePane"));
+        QVERIFY(app.window->property("inspectorOverlay").toBool());
+        QVERIFY(!app.item("inspectorDock")->isVisible());
+        // Esc on the overlay closes it and returns focus to the view.
+        QTRY_VERIFY(inside(app.window->activeFocusItem(), app.item("knowledgeFilePane")));
+        QTest::keyClick(app.window, Qt::Key_Escape);
+        QTRY_VERIFY(!app.window->property("inspectorOpen").toBool());
+    }
+
+    void testReadOnlyContextsAreGated()
+    {
+        App app;
+        QVERIFY(app.load());
+        auto reason = [&](const QVariantList &paths) {
+            QVariant ret;
+            QMetaObject::invokeMethod(app.window, "inspectorReadOnlyReasonFor",
+                                      Q_RETURN_ARG(QVariant, ret), Q_ARG(QVariant, paths));
+            return ret.toString();
+        };
+        QVERIFY(reason({QStringLiteral("trash:///old.txt")}).contains(QStringLiteral("trash")));
+        QVERIFY(reason({QStringLiteral("sftp://host/home/me/a.txt")}).contains(QStringLiteral("remote")));
+        QCOMPARE(reason({QStringLiteral(TEST_SOURCE_DIR "/README.md")}), QString());
+    }
+};
+
+QTEST_MAIN(TestKnowledgeViews)
+#include "tst_knowledgeviews.moc"

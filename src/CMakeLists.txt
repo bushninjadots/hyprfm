@@ -125,6 +125,11 @@ list(APPEND hyprfm_qml_module_args
         qml/components/RemoteConnectDialog.qml
         qml/components/PreviewLoader.qml
         qml/components/QuickPreview.qml
+        qml/components/TagChipInput.qml
+        qml/components/RatingControl.qml
+        qml/components/PropertyRow.qml
+        qml/components/DateField.qml
+        qml/knowledge/KnowledgeFilePane.qml
         qml/components/CsvTable.qml
         qml/components/Toast.qml
         qml/components/RubberBand.qml

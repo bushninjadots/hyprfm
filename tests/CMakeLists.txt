@@ -418,3 +418,50 @@ set_tests_properties(tst_filepicker_window PROPERTIES
     RUN_SERIAL TRUE
     TIMEOUT 30
 )
+
+# Knowledge inspector (Task 5): the pane against a service stub, plus Main.qml.
+add_executable(tst_knowledgeviews tst_knowledgeviews.cpp viewharness.h
+    ${CMAKE_SOURCE_DIR}/src/services/configmanager.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/themeloader.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/clipboardmanager.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/fileoperations.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/xdgtrash.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/giotransferworker.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/draghelper.cpp
+    ${CMAKE_SOURCE_DIR}/src/models/tabmodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/models/tablistmodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/models/bookmarkmodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/models/filesystemmodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/models/devicemodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/models/recentfilesmodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/models/searchresultsmodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/models/searchproxymodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/searchservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/undomanager.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/previewservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/diskusageservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/remoteaccessservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/rcloneservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/runtimefeaturesservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/dependencychecker.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/gitstatusservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/sessionstate.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/metadataextractor.cpp
+    ${CMAKE_SOURCE_DIR}/src/providers/thumbnailprovider.cpp
+    ${CMAKE_SOURCE_DIR}/src/providers/pdfpreviewprovider.cpp
+)
+target_include_directories(tst_knowledgeviews PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/src/third_party)
+target_compile_definitions(tst_knowledgeviews PRIVATE
+    TEST_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    TEST_MODULE_DIR="${CMAKE_BINARY_DIR}/src"
+    HYPRFM_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    HYPRFM_DATA_DIR="${CMAKE_SOURCE_DIR}"
+    HYPRFM_VERSION="test"
+)
+target_link_libraries(tst_knowledgeviews PRIVATE Qt6::Test Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus Qt6::Svg Qt6::Network Qt6::Concurrent PkgConfig::GIO)
+add_dependencies(tst_knowledgeviews hyprfm)
+qt_add_resources(tst_knowledgeviews "knowledgeviews_logo"
+    PREFIX "/HyprFM"
+    BASE "${CMAKE_SOURCE_DIR}/dist"
+    FILES "${CMAKE_SOURCE_DIR}/dist/io.github.soyeb_jim285.HyprFM.svg")
+add_test(NAME tst_knowledgeviews COMMAND tst_knowledgeviews)

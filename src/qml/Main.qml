@@ -6,6 +6,7 @@ import QtQuick.Shapes
 import QtQuick.Window
 import HyprFM
 import "components" as Components
+import "knowledge" as Knowledge
 import Quill as Q
 
 ApplicationWindow {
@@ -3446,6 +3447,62 @@ ApplicationWindow {
     // ── Keyboard Shortcuts ──────────────────────────────────────────────────
 
     // Tab management
+    // ── Knowledge inspector (Ctrl+I; Ctrl+Shift+I dock/overlay) ─────────────
+    property bool inspectorOpen: false
+    property bool inspectorCreated: false
+    property bool inspectorOverlayPreferred: false
+    property int inspectorWidth: Math.round(320 * Theme.uiScale)
+    readonly property bool inspectorOverlay: inspectorOverlayPreferred || width < 720
+    readonly property var inspectorPaths: inspectorOpen ? inspectorSelectionPaths() : []
+    readonly property string inspectorReadOnlyReason: inspectorOpen ? inspectorReadOnlyReasonFor(inspectorPaths) : ""
+    readonly property var inspector: inspectorLoader.item
+
+    function inspectorSelectionPaths() {
+        var items = root.getSelectedItems(root.activePane)
+        if (items.length > 0)
+            return items.map(function(item) { return item.path })
+        var path = root.selectedOrCurrentPropertiesPath()
+        return path ? [path] : []
+    }
+
+    // The UI gate; the service has its own read-only path guard as well.
+    function inspectorReadOnlyReasonFor(paths) {
+        if (typeof picker !== "undefined" && picker)
+            return qsTr("knowledge can't be edited from the file picker")
+        var where = [root.panePath(root.activePane)].concat(paths || [])
+        for (var i = 0; i < where.length; ++i) {
+            if (String(where[i]).indexOf(root.unifiedTrashPath) === 0)
+                return qsTr("knowledge isn't stored for items in the trash")
+            if (where[i] && !root.isLocalPath(where[i]))
+                return qsTr("knowledge isn't stored for remote locations")
+        }
+        return ""
+    }
+
+    function setInspectorOpen(open) {
+        if (open) {
+            root.inspectorCreated = true
+            root.inspectorOpen = true
+            Qt.callLater(function() { if (root.inspector) root.inspector.focusFirst() })
+        } else {
+            root.inspectorOpen = false
+            root.scheduleActivePaneFocus()
+        }
+    }
+
+    Shortcut {
+        sequence: config.shortcutMap["toggle_inspector"] || "Ctrl+I"
+        onActivated: root.setInspectorOpen(!root.inspectorOpen)
+    }
+    Shortcut {
+        sequence: config.shortcutMap["inspector_dock"] || "Ctrl+Shift+I"
+        onActivated: {
+            root.inspectorOverlayPreferred = !root.inspectorOverlayPreferred
+            if (!root.inspectorOpen)
+                root.setInspectorOpen(true)
+        }
+    }
+
     Shortcut {
         sequence: config.shortcutMap["new_tab"]
         onActivated: tabModel.addTab()
@@ -4575,6 +4632,42 @@ ApplicationWindow {
                     isLoading: (activePane === "secondary" ? splitFsModel : fsModel).isLoading
                 }
             }
+        }
+
+        // Inspector dock; in overlay mode the pane floats over the content.
+        Item {
+            id: inspectorDock
+            objectName: "inspectorDock"
+            Layout.fillHeight: true
+            Layout.preferredWidth: root.inspectorOpen && !root.inspectorOverlay ? root.inspectorWidth : 0
+            visible: Layout.preferredWidth > 0
+        }
+    }
+
+    Loader {
+        id: inspectorLoader
+        active: root.inspectorCreated
+        parent: root.inspectorOverlay ? root.contentItem : inspectorDock
+        x: root.inspectorOverlay ? parent.width - width : 0
+        y: 0
+        z: root.inspectorOverlay ? 60 : 0
+        width: root.inspectorOverlay ? Math.min(root.inspectorWidth, parent.width - 48) : parent.width
+        height: parent.height
+        sourceComponent: Knowledge.KnowledgeFilePane {
+            service: typeof knowledge !== "undefined" ? knowledge : null
+            paths: root.inspectorPaths
+            readOnly: root.inspectorReadOnlyReason !== ""
+            readOnlyReason: root.inspectorReadOnlyReason
+            shown: root.inspectorOpen
+            overlay: root.inspectorOverlay
+            handleOnLeft: config.sidebarPosition !== "right" || root.inspectorOverlay
+            onDismissRequested: {
+                if (root.inspectorOverlay)
+                    root.inspectorOpen = false
+                root.scheduleActivePaneFocus()
+            }
+            onWidthDragged: (delta) => root.inspectorWidth = Math.max(Math.round(240 * Theme.uiScale),
+                Math.min(Math.round(root.width * 0.5), root.inspectorWidth - delta))
         }
     }
 
