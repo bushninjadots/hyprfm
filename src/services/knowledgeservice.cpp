@@ -7,6 +7,9 @@
 #include <QUrl>
 #include <QThread>
 #include <QVariantList>
+#include <QDateTime>
+#include <QDir>
+#include <QFileInfo>
 
 namespace {
 
@@ -27,6 +30,7 @@ enum Operation {
     RequestPage,
     RemoveView,
     RunQuery,
+    BackupDatabase,
 };
 
 QString defaultDatabasePath()
@@ -227,6 +231,21 @@ public slots:
             emit queryReady(id, result);
             break;
         }
+        case BackupDatabase: {
+            const QFileInfo dbInfo(m_dbPath);
+            const QString backupFolder = dbInfo.absolutePath() + QStringLiteral("/backups");
+            QString destination = backupFolder + QStringLiteral("/knowledge-")
+                + QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"))
+                + QStringLiteral(".sqlite");
+            // Two backups in the same second must not overwrite each other.
+            for (int n = 1; QFileInfo::exists(destination); ++n)
+                destination = backupFolder + QStringLiteral("/knowledge-")
+                    + QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"))
+                    + QStringLiteral("-%1.sqlite").arg(n);
+            ok = m_store->backupTo(destination, &error);
+            emit databaseBackupReady(id, ok ? destination : QString(), ok ? QString() : error);
+            break;
+        }
         default:
             error = QStringLiteral("unknown knowledge request");
             break;
@@ -249,6 +268,7 @@ signals:
     void pageReady(int requestId, const QVariantMap &page);
     void queryReady(int requestId, const QVariantMap &result);
     void pageSaved(int requestId, const QVariantMap &result);
+    void databaseBackupReady(int requestId, const QString &path, const QString &error);
     void operationStarted(int requestId, QThread *executingThread);
 
 private:
@@ -270,6 +290,7 @@ private:
         else if (operation == RequestTags) emit tagsReady(id, {});
         else if (operation == RequestSavedViews) emit savedViewsReady(id, {});
         else if (operation == RequestPropertyDefinitions) emit definitionsReady(id, {});
+        else if (operation == BackupDatabase) emit databaseBackupReady(id, {}, error);
         else if (operation == RunQuery)
             emit queryReady(id, {{QStringLiteral("rows"), QVariantList()},
                                  {QStringLiteral("total"), 0},
@@ -289,6 +310,7 @@ KnowledgeService::KnowledgeService(const QString &dbPath, QObject *parent)
     : QObject(parent)
     , m_thread(new QThread(this))
     , m_worker(new KnowledgeServiceWorker(dbPath.isEmpty() ? defaultDatabasePath() : dbPath))
+    , m_dbPath(dbPath.isEmpty() ? defaultDatabasePath() : dbPath)
 {
     m_worker->moveToThread(m_thread);
     connect(m_thread, &QThread::started, m_worker, &KnowledgeServiceWorker::initialize);
@@ -321,6 +343,8 @@ KnowledgeService::KnowledgeService(const QString &dbPath, QObject *parent)
             this, &KnowledgeService::pageReady, Qt::QueuedConnection);
     connect(m_worker, &KnowledgeServiceWorker::queryReady,
             this, &KnowledgeService::queryReady, Qt::QueuedConnection);
+    connect(m_worker, &KnowledgeServiceWorker::databaseBackupReady,
+            this, &KnowledgeService::databaseBackupReady, Qt::QueuedConnection);
     connect(m_worker, &KnowledgeServiceWorker::operationStarted,
             this, &KnowledgeService::operationStarted, Qt::QueuedConnection);
     m_thread->start();
@@ -450,6 +474,22 @@ int KnowledgeService::requestSavedViews()
 int KnowledgeService::requestPropertyDefinitions()
 {
     return enqueue(RequestPropertyDefinitions, {});
+}
+
+QVariantMap KnowledgeService::databaseInfo() const
+{
+    const QFileInfo info(m_dbPath);
+    return {
+        {QStringLiteral("path"), m_dbPath},
+        {QStringLiteral("size"), info.exists() ? info.size() : qint64(0)},
+        {QStringLiteral("folder"), info.absolutePath()},
+        {QStringLiteral("backupFolder"), info.absolutePath() + QStringLiteral("/backups")},
+    };
+}
+
+int KnowledgeService::backupDatabase()
+{
+    return enqueue(BackupDatabase, {});
 }
 
 QString KnowledgeService::pathKeyFor(const QString &path) const

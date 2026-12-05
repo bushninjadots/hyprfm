@@ -190,6 +190,7 @@ private slots:
     void callsFromAnotherThreadFailSoft();
     void newRowsCaptureFileMetadata();
     void symlinkedFolderScopeMatchesCanonicalKeys();
+    void backupCreatesConsistentCopy();
 };
 
 void TestKnowledgeStore::freshDatabaseMigratesToVersionOne()
@@ -1714,6 +1715,51 @@ void TestKnowledgeStore::symlinkedFolderScopeMatchesCanonicalKeys()
     };
     QCOMPARE(prefixQuery(link + QLatin1Char('/')), 0);       // the literal alias never matches
     QCOMPARE(prefixQuery(KnowledgeStore::normalizePathKey(link) + QLatin1Char('/')), 1);
+}
+
+void TestKnowledgeStore::backupCreatesConsistentCopy()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    KnowledgeStore store(dir.filePath(QStringLiteral("knowledge.sqlite")));
+    QString error;
+    QVERIFY2(store.open(&error), qPrintable(error));
+
+    const QString note = dir.filePath(QStringLiteral("note.txt"));
+    const QString fileId = store.fileIdForPath(note, &error);
+    QVERIFY2(!fileId.isEmpty(), qPrintable(error));
+    QVERIFY2(store.setRating(fileId, 5, &error), qPrintable(error));
+    QVERIFY2(store.defineProperty(QStringLiteral("due"), QStringLiteral("Due"),
+                                  QStringLiteral("date"), {}, &error), qPrintable(error));
+    QVERIFY2(store.setValue(fileId, QStringLiteral("due"), QStringLiteral("2026-05-01"), &error),
+             qPrintable(error));
+    QVERIFY2(store.savePage(fileId, QStringLiteral("# Backed up"), &error), qPrintable(error));
+
+    const QString backup = dir.filePath(QStringLiteral("backups/knowledge-20260101-120000.sqlite"));
+    QVERIFY2(store.backupTo(backup, &error), qPrintable(error));
+    QVERIFY(QFileInfo::exists(backup));
+    QVERIFY(QFileInfo(backup).size() > 0);
+
+    RawConnection raw(backup);
+    QVERIFY2(raw.open(&error), qPrintable(error));
+    bool ok = false;
+    QCOMPARE(raw.scalar(QStringLiteral("PRAGMA user_version"), {}, &ok).toInt(),
+             KnowledgeStore::kSchemaVersion);
+    QVERIFY(ok);
+    QCOMPARE(raw.scalar(QStringLiteral("SELECT rating FROM files WHERE file_id = ?"), {fileId}, &ok).toInt(), 5);
+    QVERIFY(ok);
+    QCOMPARE(raw.scalar(QStringLiteral("SELECT body_markdown FROM pages WHERE file_id = ?"), {fileId}, &ok).toString(),
+             QStringLiteral("# Backed up"));
+    QVERIFY(ok);
+    QCOMPARE(raw.scalar(QStringLiteral("SELECT value_date FROM file_values WHERE file_id = ?"), {fileId}, &ok).toString(),
+             QStringLiteral("2026-05-01"));
+    QVERIFY(ok);
+
+    // The live store keeps working and a second backup cannot clobber the first.
+    QVERIFY2(!store.backupTo(backup, &error), "an existing backup must not be overwritten");
+    QVERIFY(!error.isEmpty());
+    QCOMPARE(store.knowledgeForPath(note, &error).value(QStringLiteral("rating")).toInt(), 5);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
 }
 
 QTEST_GUILESS_MAIN(TestKnowledgeStore)

@@ -16,6 +16,8 @@ FocusScope {
     property var service: null
     // Non-empty for remote/trash/picker contexts: cards show, nothing moves.
     property string readOnlyReason: ""
+    // [knowledge] board_group_property; empty keeps the automatic choice.
+    property string groupByProperty: ""
     property bool active: visible
     readonly property bool editable: readOnlyReason === "" && !!service && service.ready === true
     readonly property bool motionOn: visible && active && !Theme.reducedMotion
@@ -46,6 +48,13 @@ FocusScope {
                                     missing: 266, mime: 267, isDir: 270 })
 
     readonly property var groupDef: {
+        if (root.groupByProperty !== "") {
+            for (let i = 0; i < definitions.length; ++i) {
+                const d = definitions[i]
+                if (d.value_type === "enum" && d.key === root.groupByProperty)
+                    return d
+            }
+        }
         let first = null
         for (let i = 0; i < definitions.length; ++i) {
             const d = definitions[i]

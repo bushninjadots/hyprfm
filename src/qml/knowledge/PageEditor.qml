@@ -6,7 +6,8 @@ import Quill as Q
 // Per-file Markdown page, stored in the knowledge database (no sidecar file).
 // Edit / Preview / Split (Ctrl+Shift+M). Monospace, soft-wrapped editor with
 // list continuation on Enter, Tab / Shift+Tab indent and scoped Ctrl+B / I / K.
-// Autosave runs 500 ms after the last keystroke. Every write is conditional
+// Autosave runs after the last keystroke, using the [knowledge]
+// page_autosave_ms delay (500 ms by default). Every write is conditional
 // (savePage with the version this editor last saw, R23a): the store checks
 // and writes in one transaction, so if the page moved on - another editor,
 // the Quick Preview Page tab, another process - nothing is written and the
@@ -24,6 +25,9 @@ FocusScope {
     property string mode: "edit"            // "edit" | "preview" | "split"
     property var linkCandidates: []         // names in the page file's folder, for [[name]]
     property bool showClose: true
+    // Kept in config.toml ([knowledge] page_autosave_ms, 200-3000 ms).
+    property int autosaveMs: (typeof config !== "undefined" && config)
+        ? config.pageAutosaveMs : 500
 
     signal closeRequested()
     signal fileLinkActivated(string path)
@@ -241,7 +245,7 @@ FocusScope {
 
     Timer {
         id: saveTimer
-        interval: 500
+        interval: root.autosaveMs
         onTriggered: root.startSave()
     }
 

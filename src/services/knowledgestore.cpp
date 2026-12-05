@@ -1598,6 +1598,39 @@ bool KnowledgeStore::removeView(const QString &viewId, QString *error)
     return true;
 }
 
+bool KnowledgeStore::backupTo(const QString &destination, QString *error)
+{
+    setError(error, QString());
+    if (!ready(error))
+        return false;
+    if (destination.trimmed().isEmpty()) {
+        setError(error, QStringLiteral("backup destination is empty"));
+        return false;
+    }
+    if (QFileInfo::exists(destination)) {
+        setError(error, QStringLiteral("backup destination already exists"));
+        return false;
+    }
+    const QString parent = QFileInfo(destination).absolutePath();
+    if (!QDir().mkpath(parent)) {
+        setError(error, QStringLiteral("could not create backup folder: %1").arg(parent));
+        return false;
+    }
+
+    // VACUUM INTO writes a consistent copy of the live database, including
+    // committed WAL pages, without blocking writers or needing the -wal/-shm
+    // files copied alongside it. SQLite takes a filename expression, not a
+    // bound parameter, so the single-quote escape is required.
+    QString quoted = destination;
+    quoted.replace(QLatin1Char('\''), QLatin1String("''"));
+    QSqlQuery backup(m_db);
+    if (!backup.exec(QStringLiteral("VACUUM INTO '%1'").arg(quoted))) {
+        setError(error, describeSqlError(backup.lastError()));
+        return false;
+    }
+    return true;
+}
+
 bool KnowledgeStore::compileQueryNode(const QVariantMap &node, int depth, QString *sql,
                                       QVariantList *binds, QString *error) const
 {

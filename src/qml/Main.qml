@@ -3481,16 +3481,23 @@ ApplicationWindow {
     // ── Knowledge inspector (Ctrl+I; Ctrl+Shift+I dock/overlay) ─────────────
     property bool inspectorOpen: false
     property bool inspectorCreated: false
-    // "" = automatic; Ctrl+Shift+I pins "dock" or "overlay" for the session.
+    // "" = use the configured default; Ctrl+Shift+I pins "dock" or "overlay"
+    // for the session.
     property string inspectorLayoutOverride: ""
-    property int inspectorWidth: Math.round(320 * Theme.uiScale)
+    property int inspectorWidth: (typeof sessionState !== "undefined" && sessionState
+        && sessionState.inspectorWidth > 0)
+        ? sessionState.inspectorWidth : Math.round(320 * Theme.uiScale)
     // Automatic mode floats the inspector when docking it would leave the file
     // view too narrow. (A bare window-width rule can't fire: minimumWidth is
     // 760 and the compositor enforces it.)
     readonly property int inspectorMinViewWidth: Math.round(400 * Theme.uiScale)
     readonly property bool inspectorNarrow: width - (sidebarVisible ? sidebarWidth : 0) - inspectorWidth < inspectorMinViewWidth
-    readonly property bool inspectorOverlay: inspectorLayoutOverride === "overlay"
-        || (inspectorLayoutOverride === "" && inspectorNarrow)
+    readonly property string inspectorConfiguredLayout: (typeof config !== "undefined" && config)
+        ? config.inspectorDefaultLayout : "auto"
+    readonly property string inspectorEffectiveLayout: inspectorLayoutOverride !== ""
+        ? inspectorLayoutOverride : inspectorConfiguredLayout
+    readonly property bool inspectorOverlay: inspectorEffectiveLayout === "overlay"
+        || (inspectorEffectiveLayout === "auto" && inspectorNarrow)
     readonly property var inspectorPaths: inspectorOpen ? inspectorSelectionPaths() : []
     readonly property string inspectorReadOnlyReason: inspectorOpen ? inspectorReadOnlyReasonFor(inspectorPaths) : ""
     readonly property var inspector: inspectorLoader.item
@@ -5016,6 +5023,10 @@ ApplicationWindow {
             onOpenPageRequested: (path) => root.openPageEditor(path)
             onWidthDragged: (delta) => root.inspectorWidth = Math.max(Math.round(240 * Theme.uiScale),
                 Math.min(Math.round(root.width * 0.5), root.inspectorWidth - delta))
+            onWidthDragFinished: {
+                if (typeof sessionState !== "undefined" && sessionState)
+                    sessionState.inspectorWidth = root.inspectorWidth
+            }
         }
     }
 

@@ -306,6 +306,10 @@ private slots:
         QCOMPARE(fromTemplate.animCurveEnter(), defaults.animCurveEnter());
         QCOMPARE(fromTemplate.animCurveExit(), defaults.animCurveExit());
         QCOMPARE(fromTemplate.animCurveTransition(), defaults.animCurveTransition());
+        QCOMPARE(fromTemplate.pageAutosaveMs(), defaults.pageAutosaveMs());
+        QCOMPARE(fromTemplate.inspectorDefaultLayout(), defaults.inspectorDefaultLayout());
+        QCOMPARE(fromTemplate.boardGroupProperty(), defaults.boardGroupProperty());
+        QCOMPARE(fromTemplate.calendarDateProperty(), defaults.calendarDateProperty());
         QCOMPARE(fromTemplate.windowButtonLayout(), defaults.windowButtonLayout());
         QCOMPARE(fromTemplate.listColumns(), defaults.listColumns());
         QCOMPARE(fromTemplate.listColumnWidths(), defaults.listColumnWidths());
@@ -768,8 +772,67 @@ private slots:
         const QString text = QString::fromUtf8(f.readAll());
         for (const char *key : {"toggle_inspector", "inspector_dock", "page_editor", "save_view",
                                 "knowledge_board", "knowledge_calendar", "knowledge_gallery",
-                                "reduce_motion = false", "Ctrl+Shift+M", "Alt+1..9"})
+                                "reduce_motion = false", "Ctrl+Shift+M", "Alt+1..9",
+                                "[knowledge]", "page_autosave_ms = 500",
+                                "inspector_default_layout = \"auto\"",
+                                "board_group_property = \"\"", "calendar_date_property = \"\""})
             QVERIFY2(text.contains(QLatin1String(key)), key);
+    }
+
+    void testKnowledgeSettingsDefaults()
+    {
+        QTemporaryDir dir;
+        ConfigManager mgr(dir.path() + "/config.toml");
+        QCOMPARE(mgr.pageAutosaveMs(), 500);
+        QCOMPARE(mgr.inspectorDefaultLayout(), QStringLiteral("auto"));
+        QCOMPARE(mgr.boardGroupProperty(), QString());
+        QCOMPARE(mgr.calendarDateProperty(), QString());
+    }
+
+    void testKnowledgeSettingsParseAndClamp()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.path() + "/config.toml";
+        auto write = [&](const QByteArray &text) {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            f.write(text);
+        };
+        write("[knowledge]\npage_autosave_ms = 1200\n"
+              "inspector_default_layout = \"overlay\"\n"
+              "board_group_property = \"priority\"\n"
+              "calendar_date_property = \"due\"\n");
+        {
+            ConfigManager mgr(path);
+            QCOMPARE(mgr.pageAutosaveMs(), 1200);
+            QCOMPARE(mgr.inspectorDefaultLayout(), QStringLiteral("overlay"));
+            QCOMPARE(mgr.boardGroupProperty(), QStringLiteral("priority"));
+            QCOMPARE(mgr.calendarDateProperty(), QStringLiteral("due"));
+
+            // Saving clamps the same range as loading.
+            mgr.saveSettings({{"pageAutosaveMs", 100},
+                              {"inspectorDefaultLayout", "sideways"},
+                              {"boardGroupProperty", "  owner  "},
+                              {"calendarDateProperty", ""}});
+            QCOMPARE(mgr.pageAutosaveMs(), 200);
+            QCOMPARE(mgr.inspectorDefaultLayout(), QStringLiteral("overlay")); // invalid ignored
+            QCOMPARE(mgr.boardGroupProperty(), QStringLiteral("owner"));
+            QCOMPARE(mgr.calendarDateProperty(), QString());
+            mgr.saveSettings({{"pageAutosaveMs", 9000}});
+            QCOMPARE(mgr.pageAutosaveMs(), 3000);
+        }
+        ConfigManager restored(path);
+        QCOMPARE(restored.pageAutosaveMs(), 3000);
+        QCOMPARE(restored.inspectorDefaultLayout(), QStringLiteral("overlay"));
+        QCOMPARE(restored.boardGroupProperty(), QStringLiteral("owner"));
+        QCOMPARE(restored.calendarDateProperty(), QString());
+
+        write("[knowledge]\npage_autosave_ms = 50\ninspector_default_layout = \"bogus\"\n");
+        ConfigManager clamped(path);
+        QCOMPARE(clamped.pageAutosaveMs(), 200);
+        QCOMPARE(clamped.inspectorDefaultLayout(), QStringLiteral("auto"));
+        QCOMPARE(clamped.boardGroupProperty(), QString());
+        QCOMPARE(clamped.calendarDateProperty(), QString());
     }
 
     void testUnknownShortcut()

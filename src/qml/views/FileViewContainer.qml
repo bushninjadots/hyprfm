@@ -259,6 +259,7 @@ Item {
             queryModel: root.knowledgeQueryModel
             service: typeof knowledge !== "undefined" ? knowledge : null
             readOnlyReason: root.knowledgeReadOnlyReason
+            groupByProperty: typeof config !== "undefined" && config ? config.boardGroupProperty : ""
             onFileActivated: (path, isDir) => root.fileActivated(path, isDir)
             onPreviewRequested: (path, ordered) => root.knowledgePreviewRequested(path, ordered)
             onCreatePropertyRequested: (key, type) => root.knowledgePropertyRequested(key, type)
@@ -271,6 +272,7 @@ Item {
             queryModel: root.knowledgeQueryModel
             service: typeof knowledge !== "undefined" ? knowledge : null
             readOnlyReason: root.knowledgeReadOnlyReason
+            defaultDateProperty: typeof config !== "undefined" && config ? config.calendarDateProperty : ""
             onFileActivated: (path, isDir) => root.fileActivated(path, isDir)
             onPreviewRequested: (path, ordered) => root.knowledgePreviewRequested(path, ordered)
             onCreatePropertyRequested: (key, type) => root.knowledgePropertyRequested(key, type)

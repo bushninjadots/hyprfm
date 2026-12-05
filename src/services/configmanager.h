@@ -72,6 +72,10 @@ class ConfigManager : public QObject
     // The pair the Dark Mode switch flips between.
     Q_PROPERTY(QString lightTheme READ lightTheme NOTIFY configChanged)
     Q_PROPERTY(QString darkTheme READ darkTheme NOTIFY configChanged)
+    Q_PROPERTY(int pageAutosaveMs READ pageAutosaveMs NOTIFY configChanged)
+    Q_PROPERTY(QString inspectorDefaultLayout READ inspectorDefaultLayout NOTIFY configChanged)
+    Q_PROPERTY(QString boardGroupProperty READ boardGroupProperty NOTIFY configChanged)
+    Q_PROPERTY(QString calendarDateProperty READ calendarDateProperty NOTIFY configChanged)
     Q_PROPERTY(QString configPath READ configPath CONSTANT)
     // Non-empty when config.toml failed to parse; the last good values stay in effect.
     Q_PROPERTY(QString configError READ configError NOTIFY configErrorChanged)
@@ -169,6 +173,12 @@ public:
     Q_INVOKABLE QVariantMap shortcutConflictsFor(const QVariantMap &overrides) const;
     QVariantList shortcutDefinitions() const;
     QVariantList customContextActions() const;
+    int pageAutosaveMs() const { return m_pageAutosaveMs; }
+    QString inspectorDefaultLayout() const { return m_inspectorDefaultLayout; }
+    QString boardGroupProperty() const { return m_boardGroupProperty; }
+    QString calendarDateProperty() const { return m_calendarDateProperty; }
+    static constexpr int kPageAutosaveMinMs = 200;
+    static constexpr int kPageAutosaveMaxMs = 3000;
     QString configError() const { return m_configError; }
     // Re-read config.toml now (the file watcher does this on its own).
     Q_INVOKABLE void reload();
@@ -286,6 +296,10 @@ private:
     bool m_showWindowControlsExplicit;  // true when user set it in config
     bool m_showWindowControlsRuntimeDefault = false;
     QString m_windowButtonLayout;
+    int m_pageAutosaveMs = 500;
+    QString m_inspectorDefaultLayout = QStringLiteral("auto");
+    QString m_boardGroupProperty;
+    QString m_calendarDateProperty;
     QVariantList m_customContextActions;
     QString m_configError;
     QMap<QString, QString> m_shortcuts;

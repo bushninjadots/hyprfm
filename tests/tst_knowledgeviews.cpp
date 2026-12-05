@@ -12,6 +12,8 @@
 #include <QSignalSpy>
 #include <QTimer>
 #include <QImage>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QRegularExpression>
 #include <QQmlExpression>
 #include <QQmlContext>
@@ -556,6 +558,7 @@ class TestKnowledgeViews : public QObject
         ViewHarness h;
         KnowledgeStub stub;
         MetadataStub metadata;
+        SessionState session;
         QQuickItem *root = nullptr;
         QStringList paths;
 
@@ -567,7 +570,10 @@ class TestKnowledgeViews : public QObject
             h.files.createFiles(names);
             for (const QString &n : names)
                 paths << h.files.path() + "/" + n;
-            h.extraContext = [this](QQmlContext *ctx) { ctx->setContextProperty("metadataExtractor", &metadata); };
+            h.extraContext = [this](QQmlContext *ctx) {
+                ctx->setContextProperty("metadataExtractor", &metadata);
+                ctx->setContextProperty("sessionState", &session);
+            };
             if (!h.load(QStringLiteral("src/qml/knowledge/KnowledgeFilePane.qml"), "harnessModel"))
                 return false;
             root = h.view.rootObject();
@@ -1054,6 +1060,37 @@ private slots:
         QTRY_COMPARE(propertyDropdown->property("currentIndex").toInt(), 0);
     }
 
+    void testInspectorSectionStateRestoresAndPersists()
+    {
+        Pane p;
+        p.session.setInspectorSections(QStringLiteral("{\"Tags\":false,\"Metadata\":true}"));
+        QVERIFY(p.load(1));
+        p.start();
+        QQuickItem *tags = p.item(QStringLiteral("inspectorSection:Tags"));
+        QQuickItem *metadata = p.item(QStringLiteral("inspectorMetadataSection"));
+        QVERIFY(tags);
+        QVERIFY(metadata);
+        QTRY_COMPARE(tags->property("expanded").toBool(), false);
+        QCOMPARE(metadata->property("expanded").toBool(), true);
+
+        metadata->setProperty("expanded", false);
+        QTRY_VERIFY_WITH_TIMEOUT([&] {
+            const QJsonDocument doc = QJsonDocument::fromJson(p.session.inspectorSections().toUtf8());
+            return doc.isObject() && doc.object().value("Metadata").toBool(true) == false;
+        }(), 2000);
+
+        // A fresh pane reads the same map back before its first frame.
+        Pane restored;
+        restored.session.setInspectorSections(p.session.inspectorSections());
+        QVERIFY(restored.load(1));
+        restored.start();
+        QQuickItem *restoredTags = restored.item(QStringLiteral("inspectorSection:Tags"));
+        QQuickItem *restoredMetadata = restored.item(QStringLiteral("inspectorMetadataSection"));
+        QVERIFY(restoredTags && restoredMetadata);
+        QTRY_COMPARE(restoredTags->property("expanded").toBool(), false);
+        QCOMPARE(restoredMetadata->property("expanded").toBool(), false);
+    }
+
     // ── Main.qml wiring ────────────────────────────────────────────────────
 
 private:
@@ -1158,6 +1195,20 @@ private slots:
         QTest::qWait(900);
         QCOMPARE(p.stub.callCount("savePage|"), 1);  // one write for the burst
         QCOMPARE(p.stub.pages[p.path].first, QStringLiteral("hello"));
+    }
+
+    void testPageAutosaveUsesConfiguredInterval()
+    {
+        Page p;
+        QVERIFY(p.load());
+        p.h.config->saveSettings({{"pageAutosaveMs", 1200}});
+        QTRY_COMPARE(p.root->property("autosaveMs").toInt(), 1200);
+        QVERIFY(p.start());
+        p.moveToEnd();
+        p.type("x");
+        QTest::qWait(800);                         // past the old 500 ms default
+        QCOMPARE(p.stub.callCount("savePage|"), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(p.stub.callCount("savePage|"), 1, 3000);
     }
 
     void testExternalChangeShowsTheConflictBanner()
@@ -1399,6 +1450,7 @@ private:
         QString initialFilePath;
         TabListModel *tabs = nullptr;
         FileSystemModel *fileModel = nullptr;
+        SessionState *session = nullptr;
         QQmlApplicationEngine engine;
         QQuickWindow *window = nullptr;
 
@@ -1485,8 +1537,8 @@ private:
             ctx->setContextProperty("rcloneService", new RcloneService(&owner));
             ctx->setContextProperty("runtimeFeatures", new RuntimeFeaturesService(&owner));
             ctx->setContextProperty("dependencies", new DependencyChecker(&owner));
-            ctx->setContextProperty("sessionState", new SessionState(&owner));
-            ctx->setContextProperty("knowledge", &knowledge);
+            session = new SessionState(&owner);
+            ctx->setContextProperty("sessionState", session);            ctx->setContextProperty("knowledge", &knowledge);
             ctx->setContextProperty("knowledgeQuery", &query);
             ctx->setContextProperty("savedViews", &views);
             engine.load(QUrl::fromLocalFile(QStringLiteral(TEST_SOURCE_DIR "/src/qml/Main.qml")));
@@ -1560,6 +1612,46 @@ private slots:
     // view under inspectorMinViewWidth. The window can't be made narrow to get
     // there (minimumWidth 760, and a tiling compositor picks the size), so the
     // test widens the dock instead, which is the same reachable state.
+    void testInspectorWidthPersistsWhenDragEnds()
+    {
+        App app;
+        QVERIFY(app.load());
+        QTest::qWait(200);
+        QTest::keyClick(app.window, Qt::Key_I, Qt::ControlModifier);
+        QTRY_VERIFY(app.item("knowledgeFilePane"));
+        QQuickItem *pane = app.item("knowledgeFilePane");
+        QVERIFY(pane);
+        QQuickItem *handle = app.item("inspectorResizeHandle");
+        QVERIFY(handle);
+        const int before = app.window->property("inspectorWidth").toInt();
+        // The handle emits widthDragged while moving and widthDragFinished on
+        // release; Main writes session state only on the latter.
+        QVERIFY(QMetaObject::invokeMethod(pane, "widthDragged", Q_ARG(qreal, -70.0)));
+        QVERIFY(QMetaObject::invokeMethod(pane, "widthDragFinished"));
+        const int after = app.window->property("inspectorWidth").toInt();
+        QVERIFY(after > before);
+        QCOMPARE(app.session->inspectorWidth(), after);
+    }
+
+    void testConfiguredInspectorLayoutAppliesWithoutAPin()
+    {
+        App app;
+        QVERIFY(app.load());
+        auto *config = qobject_cast<ConfigManager *>(
+            app.engine.rootContext()->contextProperty("config").value<QObject *>());
+        QVERIFY(config);
+        config->saveSettings({{"inspectorDefaultLayout", "overlay"}});
+        QTRY_VERIFY(app.window->property("inspectorOverlay").toBool());
+        config->saveSettings({{"inspectorDefaultLayout", "dock"}});
+        QTRY_VERIFY(!app.window->property("inspectorOverlay").toBool());
+
+        // Ctrl+Shift+I still pins the opposite layout for the session.
+        app.window->setProperty("inspectorLayoutOverride", QString());
+        QTest::keyClick(app.window, Qt::Key_I, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(app.window->property("inspectorOverlay").toBool());
+        QCOMPARE(app.window->property("inspectorLayoutOverride").toString(), QStringLiteral("overlay"));
+    }
+
     void testNarrowViewUsesTheOverlayAndCtrlShiftIToggles()
     {
         App app;
@@ -1970,6 +2062,42 @@ private slots:
             QVERIFY(accessibleName(card).startsWith(QFileInfo(p).fileName()));
         }
         QCOMPARE(accessibleName(v.h.item("boardColumn1")), QStringLiteral("Todo, 2 files"));
+    }
+
+    void testBoardHonoursConfiguredGroupProperty()
+    {
+        KView v;
+        v.stub.definitions = {textDef("priority", "Priority", "enum", statusOptions()),
+                              textDef("status", "Status", "enum", statusOptions())};
+        v.query.setRows({fileRow("/w/a.txt", {{"priority", "todo"}}),
+                         fileRow("/w/b.txt", {{"priority", "done"}})});
+        QVERIFY(v.load("src/qml/knowledge/KnowledgeBoardView.qml"));
+        v.root->setProperty("groupByProperty", QStringLiteral("priority"));
+        QTRY_COMPARE(v.root->property("groupKey").toString(), QStringLiteral("priority"));
+        QCOMPARE(v.root->property("columns").toList().size(), 4);   // No priority + 3 options
+
+        // A key that no longer exists falls back to the automatic choice.
+        v.root->setProperty("groupByProperty", QStringLiteral("missing"));
+        QTRY_COMPARE(v.root->property("groupKey").toString(), QStringLiteral("status"));
+    }
+
+    void testCalendarHonoursConfiguredDateProperty()
+    {
+        KView v;
+        v.stub.definitions = {textDef("start", "Start", "date"), textDef("due", "Due", "date")};
+        v.query.setRows({fileRow("/w/a.txt", {{"start", "2026-01-02"}, {"due", "2026-03-04"}})});
+        QVERIFY(v.load("src/qml/knowledge/KnowledgeCalendarView.qml"));
+        QTRY_COMPARE(v.root->property("dateDef").toMap().value("key").toString(),
+                     QStringLiteral("start"));
+        v.root->setProperty("defaultDateProperty", QStringLiteral("due"));
+        QTRY_COMPARE(v.root->property("dateDef").toMap().value("key").toString(),
+                     QStringLiteral("due"));
+        QCOMPARE(v.root->property("sourceKey").toString(), QString());
+
+        // A stale preference falls back to the first date property.
+        v.root->setProperty("defaultDateProperty", QStringLiteral("missing"));
+        QTRY_COMPARE(v.root->property("dateDef").toMap().value("key").toString(),
+                     QStringLiteral("start"));
     }
 
     void testBoardKeysMoveFocusAndCards()

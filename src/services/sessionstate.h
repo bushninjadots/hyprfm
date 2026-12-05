@@ -1,16 +1,20 @@
 #pragma once
 #include <QObject>
+#include <QString>
 
 // Session-scoped view state persisted in session.json (never config.toml).
-// Currently just the zoom remembered for each view so a restart keeps the
-// column count / row height the user left them at. Values default to 0,
-// meaning "nothing saved yet": the views then keep their built-in defaults.
+// Currently the zoom remembered for each view, the inspector width and the
+// expanded state of its sections. Values default to 0/empty, meaning "nothing
+// saved yet": the views then keep their built-in defaults. Missing keys in an
+// older session.json are simply left at those defaults.
 class SessionState : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(int gridColumns READ gridColumns WRITE setGridColumns NOTIFY gridColumnsChanged)
     Q_PROPERTY(int rowHeightDetailed READ rowHeightDetailed WRITE setRowHeightDetailed NOTIFY rowHeightDetailedChanged)
     Q_PROPERTY(int rowHeightMiller READ rowHeightMiller WRITE setRowHeightMiller NOTIFY rowHeightMillerChanged)
+    Q_PROPERTY(int inspectorWidth READ inspectorWidth WRITE setInspectorWidth NOTIFY inspectorWidthChanged)
+    Q_PROPERTY(QString inspectorSections READ inspectorSections WRITE setInspectorSections NOTIFY inspectorSectionsChanged)
 
 public:
     explicit SessionState(QObject *parent = nullptr) : QObject(parent) {}
@@ -24,13 +28,25 @@ public:
     int rowHeightMiller() const { return m_rowHeightMiller; }
     void setRowHeightMiller(int value);
 
+    // 0 = unset; the window then keeps its built-in inspector width.
+    int inspectorWidth() const { return m_inspectorWidth; }
+    void setInspectorWidth(int value);
+
+    // Compact JSON object mapping a stable section key to its expanded bool.
+    QString inspectorSections() const { return m_inspectorSections; }
+    void setInspectorSections(const QString &value);
+
 signals:
     void gridColumnsChanged();
     void rowHeightDetailedChanged();
     void rowHeightMillerChanged();
+    void inspectorWidthChanged();
+    void inspectorSectionsChanged();
 
 private:
     int m_gridColumns = 0;
     int m_rowHeightDetailed = 0;
     int m_rowHeightMiller = 0;
+    int m_inspectorWidth = 0;
+    QString m_inspectorSections;
 };

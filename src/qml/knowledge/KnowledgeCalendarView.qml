@@ -28,6 +28,8 @@ FocusScope {
     property string status: ""
     // "" = the first date property; "mtime" = file modified time (read-only).
     property string sourceKey: ""
+    // [knowledge] calendar_date_property used while sourceKey is still "".
+    property string defaultDateProperty: ""
     property int year: new Date().getFullYear()
     property int month: new Date().getMonth()      // 0-based
     property string today: root.fmt(new Date())
@@ -49,10 +51,17 @@ FocusScope {
     readonly property var dateDef: {
         if (sourceKey === "mtime")
             return null
-        for (let i = 0; i < dateDefs.length; ++i)
-            if (sourceKey === "" || dateDefs[i].key === sourceKey)
+        const wanted = sourceKey !== "" ? sourceKey : root.defaultDateProperty
+        let first = null
+        for (let i = 0; i < dateDefs.length; ++i) {
+            if (!first)
+                first = dateDefs[i]
+            if (wanted === "" || dateDefs[i].key === wanted)
                 return dateDefs[i]
-        return null
+        }
+        // A stale general preference falls back to the first date property;
+        // an explicit in-view choice that vanished does not.
+        return sourceKey === "" ? first : null
     }
     readonly property bool usingModified: sourceKey === "mtime"
     readonly property string sourceLabel: usingModified ? qsTr("Modified") : dateDef ? (dateDef.label || dateDef.key) : ""

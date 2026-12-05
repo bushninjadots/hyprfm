@@ -59,6 +59,12 @@ bool validSidebarHeader(const QString &header)
     return header == QLatin1String("name") || header == QLatin1String("logo")
            || header == QLatin1String("button") || header == QLatin1String("none");
 }
+
+bool validInspectorLayout(const QString &layout)
+{
+    return layout == QLatin1String("auto") || layout == QLatin1String("dock")
+           || layout == QLatin1String("overlay");
+}
 }
 
 
@@ -459,6 +465,10 @@ void ConfigManager::setDefaults()
     m_showWindowControls = false;  // overridden by runtime detection
     m_showWindowControlsExplicit = false;
     m_windowButtonLayout = QStringLiteral(":minimize,maximize,close");
+    m_pageAutosaveMs = 500;
+    m_inspectorDefaultLayout = QStringLiteral("auto");
+    m_boardGroupProperty.clear();
+    m_calendarDateProperty.clear();
     m_shortcuts = s_defaultShortcuts;
 }
 
@@ -664,6 +674,19 @@ void ConfigManager::loadConfig()
         }
         if (auto v = config["window"]["button_layout"].value<std::string>())
             m_windowButtonLayout = QString::fromStdString(*v);
+
+        // Knowledge layer
+        if (auto v = config["knowledge"]["page_autosave_ms"].value<int64_t>())
+            m_pageAutosaveMs = qBound(kPageAutosaveMinMs, int(*v), kPageAutosaveMaxMs);
+        if (auto v = config["knowledge"]["inspector_default_layout"].value<std::string>()) {
+            const QString layout = QString::fromStdString(*v).trimmed().toLower();
+            if (validInspectorLayout(layout))
+                m_inspectorDefaultLayout = layout;
+        }
+        if (auto v = config["knowledge"]["board_group_property"].value<std::string>())
+            m_boardGroupProperty = QString::fromStdString(*v).trimmed();
+        if (auto v = config["knowledge"]["calendar_date_property"].value<std::string>())
+            m_calendarDateProperty = QString::fromStdString(*v).trimmed();
 
         if (auto arr = config["bookmarks"]["paths"].as_array()) {
             m_bookmarks.clear();
@@ -933,6 +956,19 @@ anim_duration_slow = 350
 anim_curve_enter = "OutCubic"
 anim_curve_exit = "InCubic"
 anim_curve_transition = "Bezier"
+
+[knowledge]
+# Knowledge layer behaviour. These match the Settings → Knowledge page.
+# Delay before the page editor autosaves after the last keystroke, in
+# milliseconds (clamped to 200-3000).
+page_autosave_ms = 500
+# Where the inspector opens when the window has no per-session pin:
+# "auto" (dock when it fits, overlay when narrow), "dock" or "overlay".
+inspector_default_layout = "auto"
+# Board group-by property key. Empty = "status", else the first enum property.
+board_group_property = ""
+# Calendar date property key. Empty = the first date property.
+calendar_date_property = ""
 
 [window]
 # Draw minimize/maximize/close buttons in HyprFM's own title bar.
@@ -1766,6 +1802,40 @@ void ConfigManager::saveSettings(const QVariantMap &settings)
 
         if (!windowTbl.empty())
             config.insert_or_assign("window", std::move(windowTbl));
+    }
+
+    const bool updatesKnowledge = settings.contains("pageAutosaveMs")
+        || settings.contains("inspectorDefaultLayout")
+        || settings.contains("boardGroupProperty")
+        || settings.contains("calendarDateProperty");
+    if (updatesKnowledge) {
+        toml::table knowledge;
+        if (auto existingKnowledge = config["knowledge"].as_table())
+            knowledge = *existingKnowledge;
+
+        if (settings.contains("pageAutosaveMs")) {
+            m_pageAutosaveMs = qBound(kPageAutosaveMinMs,
+                                      settings.value("pageAutosaveMs").toInt(),
+                                      kPageAutosaveMaxMs);
+            knowledge.insert_or_assign("page_autosave_ms", m_pageAutosaveMs);
+        }
+        if (settings.contains("inspectorDefaultLayout")) {
+            const QString layout = settings.value("inspectorDefaultLayout").toString().trimmed().toLower();
+            if (validInspectorLayout(layout)) {
+                m_inspectorDefaultLayout = layout;
+                knowledge.insert_or_assign("inspector_default_layout", layout.toStdString());
+            }
+        }
+        if (settings.contains("boardGroupProperty")) {
+            m_boardGroupProperty = settings.value("boardGroupProperty").toString().trimmed();
+            knowledge.insert_or_assign("board_group_property", m_boardGroupProperty.toStdString());
+        }
+        if (settings.contains("calendarDateProperty")) {
+            m_calendarDateProperty = settings.value("calendarDateProperty").toString().trimmed();
+            knowledge.insert_or_assign("calendar_date_property", m_calendarDateProperty.toStdString());
+        }
+        if (!knowledge.empty())
+            config.insert_or_assign("knowledge", std::move(knowledge));
     }
 
     writeConfigDocument(m_configPath, config);

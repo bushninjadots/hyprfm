@@ -18,6 +18,7 @@ class KnowledgeService : public QObject
     Q_OBJECT
     Q_PROPERTY(bool ready READ ready NOTIFY databaseReadyChanged)
     Q_PROPERTY(QString error READ error NOTIFY databaseErrorChanged)
+    Q_PROPERTY(QString databasePath READ databasePath CONSTANT)
 
 public:
     explicit KnowledgeService(QObject *parent = nullptr);
@@ -26,6 +27,12 @@ public:
 
     bool ready() const { return m_ready; }
     QString error() const { return m_error; }
+    QString databasePath() const { return m_dbPath; }
+    // {path, size, folder, backupFolder} for the Settings → Knowledge page.
+    Q_INVOKABLE QVariantMap databaseInfo() const;
+    // One consistent online copy under <db folder>/backups, built on the
+    // worker with VACUUM INTO. databaseBackupReady reports the path or error.
+    Q_INVOKABLE int backupDatabase();
 
     Q_INVOKABLE int setRating(const QString &path, int rating);
     Q_INVOKABLE int addTag(const QString &path, const QString &tag, int slot = -1);
@@ -61,6 +68,7 @@ signals:
     void propertyDefinitionsChanged();
     void databaseReadyChanged();
     void databaseErrorChanged();
+    void databaseBackupReady(int requestId, const QString &path, const QString &error);
 
     void operationFinished(int requestId, bool ok, const QString &error);
     void knowledgeBatchReady(int requestId, const QVariantList &rows);
@@ -91,6 +99,7 @@ private:
 
     QThread *m_thread = nullptr;
     KnowledgeServiceWorker *m_worker = nullptr;
+    QString m_dbPath;
     std::atomic<int> m_requestId{0};
     bool m_ready = false;
     QString m_error;

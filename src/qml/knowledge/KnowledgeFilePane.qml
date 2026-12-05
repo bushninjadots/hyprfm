@@ -18,6 +18,8 @@ FocusScope {
     property bool readOnly: false
     property string readOnlyReason: ""
     property var service: null
+    // Expanded state for each collapsible section, restored from session.json.
+    property var sectionState: root._readSectionState()
     // Visibility drives the open/close motion; the owner binds it.
     property bool shown: true
     property bool overlay: false
@@ -27,6 +29,7 @@ FocusScope {
     signal openPageRequested(string path)
     signal dismissRequested()
     signal widthDragged(real delta)
+    signal widthDragFinished()
 
     // Merged view of the rows for the current paths (see _merge()).
     readonly property var summary: _merge(rows)
@@ -93,6 +96,34 @@ FocusScope {
         if (a === undefined || a === null || b === undefined || b === null)
             return false
         return String(a) === String(b)
+    }
+
+    function _readSectionState() {
+        if (typeof sessionState === "undefined" || !sessionState
+                || !sessionState.inspectorSections)
+            return ({})
+        try {
+            const parsed = JSON.parse(sessionState.inspectorSections)
+            return parsed && typeof parsed === "object" ? parsed : ({})
+        } catch (e) {
+            return ({})
+        }
+    }
+
+    function _sectionExpanded(key, fallback) {
+        const saved = root.sectionState ? root.sectionState[key] : undefined
+        return typeof saved === "boolean" ? saved : fallback
+    }
+
+    function _saveSectionExpanded(key, expanded) {
+        const next = ({})
+        for (const k in root.sectionState)
+            next[k] = root.sectionState[k]
+        next[key] = expanded
+        root.sectionState = next
+        if (typeof sessionState !== "undefined" && sessionState
+                && typeof sessionState.inspectorSections !== "undefined")
+            sessionState.inspectorSections = JSON.stringify(next)
     }
 
     function _merge(list) {
@@ -544,8 +575,27 @@ FocusScope {
     // named header so the keyboard path can open and close each section.
     component Section: Q.Collapsible {
         id: section
-        expanded: true
+        property string sectionKey: title
+        property bool defaultExpanded: true
+        property bool _ready: false
+        expanded: defaultExpanded
+        objectName: "inspectorSection:" + sectionKey
         Layout.fillWidth: true
+
+        // Persisting through a Connections handler keeps the per-instance
+        // onExpandedChanged used by the Metadata section working.
+        Connections {
+            target: section
+            function onExpandedChanged() {
+                if (section._ready)
+                    root._saveSectionExpanded(section.sectionKey, section.expanded)
+            }
+        }
+
+        Component.onCompleted: {
+            section.expanded = root._sectionExpanded(section.sectionKey, section.defaultExpanded)
+            section._ready = true
+        }
 
         Item {
             parent: section.children.length ? section.children[0] : section
@@ -636,6 +686,7 @@ FocusScope {
             root.widthDragged(root.handleOnLeft ? nowX - _lastX : _lastX - nowX)
             _lastX = nowX
         }
+        onReleased: root.widthDragFinished()
     }
 
     ColumnLayout {

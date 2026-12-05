@@ -574,10 +574,32 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(app.window, "openSettingsPanel"));
         QObject *panel = app.window->findChild<QObject *>(QStringLiteral("settingsPanel"));
         QVERIFY(panel);
-        QVERIFY(QMetaObject::invokeMethod(panel, "showSection", Q_ARG(QVariant, 4)));
+        QVERIFY(QMetaObject::invokeMethod(panel, "showSection", Q_ARG(QVariant, 5)));
         auto *panelWindow = qobject_cast<QQuickWindow *>(panel);
         QVERIFY(panelWindow);
         QTRY_VERIFY(App::findText(panelWindow->contentItem(), QStringLiteral("v9.9.9-test")));
+    }
+
+    void testSettingsKnowledgePageControlsWithoutAService()
+    {
+        App app;
+        QVERIFY(app.load());
+        QVERIFY(QMetaObject::invokeMethod(app.window, "openSettingsPanel"));
+        QObject *panel = app.window->findChild<QObject *>(QStringLiteral("settingsPanel"));
+        QVERIFY(panel);
+        QVERIFY(QMetaObject::invokeMethod(panel, "showSection", Q_ARG(QVariant, 3)));
+        auto *panelWindow = qobject_cast<QQuickWindow *>(panel);
+        QVERIFY(panelWindow);
+        for (const char *name : {"knowledgeReduceMotion", "knowledgePageAutosave",
+                                 "knowledgeInspectorLayout", "knowledgeBoardGroup",
+                                 "knowledgeCalendarDate", "knowledgeDatabasePath",
+                                 "knowledgeBackupNow"})
+            QTRY_VERIFY2(panelWindow->findChild<QObject *>(QString::fromLatin1(name)), name);
+        QCOMPARE(panel->property("draftPageAutosaveMs").toInt(), 500);
+        QCOMPARE(panel->property("draftInspectorDefaultLayout").toString(), QStringLiteral("auto"));
+        QVERIFY(panel->property("knowledgeDefinitionsFailed").toBool());
+        QCOMPARE(panel->property("boardGroupLabels").toList().size(), 1);   // Automatic only
+        QCOMPARE(panel->property("calendarDateLabels").toList().size(), 1);
     }
 
     void testSettingsDropdownsAreAllPopulated()

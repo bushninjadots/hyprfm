@@ -1,11 +1,13 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QThread>
 #include <atomic>
 #include <QSqlDatabase>
+#include <QSqlError>
 #include <QSqlQuery>
 #include <QUuid>
 #include <QtTest>
@@ -28,6 +30,7 @@ private slots:
     void requestPageNeverCreatesFileRows();
     void removeViewUpdatesSavedViews();
     void propertyDefinitionsRemainAvailableAfterRestart();
+    void backupDatabaseReportsAPlayableCopy();
 };
 
 void TestKnowledgeService::workerRunsOffGuiThread()
@@ -492,6 +495,55 @@ void TestKnowledgeService::propertyDefinitionsRemainAvailableAfterRestart()
         QCOMPARE(finished.first().at(0).toInt(), requestId);
         QVERIFY(finished.first().at(1).toBool());
     }
+}
+
+void TestKnowledgeService::backupDatabaseReportsAPlayableCopy()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString dbPath = dir.filePath("knowledge.sqlite");
+    KnowledgeService service(dbPath);
+    QSignalSpy finished(&service, &KnowledgeService::operationFinished);
+    QSignalSpy backups(&service, &KnowledgeService::databaseBackupReady);
+    QTRY_VERIFY(service.ready());
+
+    const int ratingId = service.setRating(dir.filePath("note.txt"), 4);
+    QTRY_COMPARE(finished.count(), 1);
+    QVERIFY(finished.first().at(1).toBool());
+    Q_UNUSED(ratingId);
+
+    const QVariantMap info = service.databaseInfo();
+    QCOMPARE(info.value("path").toString(), dbPath);
+    QCOMPARE(info.value("folder").toString(), dir.path());
+    QVERIFY(info.value("size").toLongLong() > 0);
+
+    const int backupId = service.backupDatabase();
+    QTRY_COMPARE(backups.count(), 1);
+    QCOMPARE(backups.first().at(0).toInt(), backupId);
+    QCOMPARE(backups.first().at(2).toString(), QString());
+    const QString backup = backups.first().at(1).toString();
+    QVERIFY2(backup.startsWith(dir.path() + "/backups/knowledge-"), qPrintable(backup));
+    QVERIFY(backup.endsWith(".sqlite"));
+    QVERIFY(QFileInfo::exists(backup));
+    QTRY_VERIFY(finished.count() >= 2);
+    QCOMPARE(finished.last().at(0).toInt(), backupId);
+    QVERIFY(finished.last().at(1).toBool());
+
+    const QString connection = QStringLiteral("backup-check-%1")
+        .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+    {
+        QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection);
+        db.setDatabaseName(backup);
+        QVERIFY2(db.open(), qPrintable(db.lastError().text()));
+        QSqlQuery query(db);
+        QVERIFY(query.exec(QStringLiteral("PRAGMA user_version")));
+        QVERIFY(query.next());
+        QCOMPARE(query.value(0).toInt(), 1);
+        QVERIFY(query.exec(QStringLiteral("SELECT rating FROM files LIMIT 1")));
+        QVERIFY(query.next());
+        QCOMPARE(query.value(0).toInt(), 4);
+    }
+    QSqlDatabase::removeDatabase(connection);
 }
 
 QTEST_GUILESS_MAIN(TestKnowledgeService)

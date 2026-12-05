@@ -20,3 +20,17 @@ void SessionState::setRowHeightMiller(int value)
     m_rowHeightMiller = value;
     emit rowHeightMillerChanged();
 }
+
+void SessionState::setInspectorWidth(int value)
+{
+    if (m_inspectorWidth == value) return;
+    m_inspectorWidth = value;
+    emit inspectorWidthChanged();
+}
+
+void SessionState::setInspectorSections(const QString &value)
+{
+    if (m_inspectorSections == value) return;
+    m_inspectorSections = value;
+    emit inspectorSectionsChanged();
+}

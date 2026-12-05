@@ -115,6 +115,12 @@ public:
     QVariantList propertyDefinitions(QString *error = nullptr) const;
     bool removeView(const QString &viewId, QString *error = nullptr);
 
+    // Consistent online copy via SQLite's VACUUM INTO: includes committed WAL
+    // content, never copies -wal/-shm by hand and needs no exclusive lock, so
+    // it is safe while the app is running. The destination's parent directory
+    // is created; an existing file is an error.
+    bool backupTo(const QString &destination, QString *error = nullptr);
+
     // Compiles the fixed filter AST to parameterized SQL and returns
     // {rows: QVariantList, total: int, error: QString}. Rows carry file_id, path, path_key,
     // name, rating, tags, tag_names, values, page_count, missing, MIME/size
