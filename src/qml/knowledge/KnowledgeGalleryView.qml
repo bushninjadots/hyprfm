@@ -86,6 +86,8 @@ FocusScope {
             return qsTr("[!] Couldn't load the gallery: %1").arg(root.queryModel.error)
         if (root.queryModel.loading && grid.count === 0)
             return qsTr("Loading…")
+        if (grid.count === 0 && root.readOnlyReason !== "")
+            return qsTr("No knowledge here: %1.").arg(root.readOnlyReason)
         if (grid.count === 0)
             return qsTr("Nothing here yet. Files appear once they have tags, a rating or properties.")
         return ""
@@ -166,7 +168,6 @@ FocusScope {
         cacheBuffer: 0
         focus: true
         keyNavigationEnabled: true
-        currentIndex: count > 0 ? 0 : -1
         boundsBehavior: Flickable.StopAtBounds
         onCountChanged: if (currentIndex < 0 && count > 0) currentIndex = 0
 

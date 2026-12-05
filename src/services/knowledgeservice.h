@@ -51,6 +51,9 @@ public:
     // The result is {rows: QVariantList, total: int} and carries an `error`
     // string on failure; this call never blocks the GUI thread.
     Q_INVOKABLE int runQuery(const QVariantMap &ast, int limit, int offset);
+    // The canonical key a path is stored under (symlinks resolved), so a
+    // folder scope typed or browsed through an alias still matches.
+    Q_INVOKABLE QString pathKeyFor(const QString &path) const;
 
 signals:
     void fileKnowledgeChanged(const QString &pathKey);

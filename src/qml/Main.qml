@@ -3343,9 +3343,7 @@ ApplicationWindow {
                         root.saveCurrentSplit()
                 }
 
-                onViewModeRequested: (mode) => {
-                    if (tabModel.activeTab) tabModel.activeTab.viewMode = mode
-                }
+                onViewModeRequested: (mode) => root.setFileViewMode(mode)
 
                 onSortRequested: (column, ascending) => root.applySortChange(column, ascending)
             }
@@ -3520,9 +3518,25 @@ ApplicationWindow {
     property bool knowledgeFolderScoped: false
     readonly property string knowledgeFolder: root.panePath(root.activePane)
 
+    // Scoped to the canonical folder: rows are keyed by the resolved path, so
+    // a folder opened through a symlink must be resolved the same way.
     function knowledgeFolderQuery(path) {
-        const folder = String(path || "").replace(/\/+$/, "")
+        let folder = String(path || "")
+        if (root.isLocalPath(folder) && typeof knowledge !== "undefined" && knowledge
+                && typeof knowledge.pathKeyFor === "function")
+            folder = knowledge.pathKeyFor(folder) || folder
+        folder = folder.replace(/\/+$/, "")
         return { version: 1, all: [{ field: "path", op: "prefix", value: folder + "/" }] }
+    }
+    // Ctrl+1/2/3 and the toolbar: always land in a file view, even when the
+    // tab already has that mode (then viewModeChanged never fires).
+    function setFileViewMode(mode) {
+        const m = root.knowledgeQueryModel
+        if (m && m.viewType !== "list")
+            m.viewType = "list"
+        if (tabModel.activeTab)
+            tabModel.activeTab.viewMode = mode
+        root.scheduleActivePaneFocus()
     }
     function setKnowledgeView(type) {
         const m = root.knowledgeQueryModel
@@ -3583,8 +3597,18 @@ ApplicationWindow {
             if (root.quickPreview)
                 root.quickPreview.directoryFiles = orderedPaths
         }
+        // One click pre-creates the property through the inspector's define flow.
         function onKnowledgePropertyRequested(key, valueType) {
             root.setInspectorOpen(true)
+            Qt.callLater(function() {
+                const pane = root.inspector
+                if (!pane)
+                    return
+                if (valueType === "enum" && typeof pane.createStatusProperty === "function")
+                    pane.createStatusProperty()
+                else if (valueType === "date" && typeof pane.createDateProperty === "function")
+                    pane.createDateProperty(key)
+            })
         }
     }
 
@@ -3829,17 +3853,17 @@ ApplicationWindow {
     // View mode switching
     Shortcut {
         sequence: config.shortcutMap["grid_view"]
-        onActivated: { if (tabModel.activeTab) tabModel.activeTab.viewMode = "grid" }
+        onActivated: root.setFileViewMode("grid")
     }
 
     Shortcut {
         sequence: config.shortcutMap["miller_view"]
-        onActivated: { if (tabModel.activeTab) tabModel.activeTab.viewMode = "miller" }
+        onActivated: root.setFileViewMode("miller")
     }
 
     Shortcut {
         sequence: config.shortcutMap["detailed_view"]
-        onActivated: { if (tabModel.activeTab) tabModel.activeTab.viewMode = "detailed" }
+        onActivated: root.setFileViewMode("detailed")
     }
 
     // File operations
@@ -4415,9 +4439,7 @@ ApplicationWindow {
                 searchSizeFilter: root.searchProxyForPane(activePane).sizeFilter
                 filterPanelOpen: root.paneFilterPanelOpen(activePane)
                 currentViewMode: tabModel.activeTab ? tabModel.activeTab.viewMode : "grid"
-                onViewModeRequested: (mode) => {
-                    if (tabModel.activeTab) tabModel.activeTab.viewMode = mode
-                }
+                onViewModeRequested: (mode) => root.setFileViewMode(mode)
                 onSidebarToggleRequested: root.toggleSidebar()
                 onBackRequested: root.goActivePaneBack()
                 onForwardRequested: root.goActivePaneForward()

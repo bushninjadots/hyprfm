@@ -11,6 +11,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QHash>
+#include <QMimeDatabase>
 #include <QRegularExpression>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -505,26 +506,58 @@ bool KnowledgeStore::isRetryableError(const QString &error)
     return lower.contains(QStringLiteral("busy")) || lower.contains(QStringLiteral("locked"));
 }
 
+// {size_bytes, mtime_ms, mime_type} for an existing local regular file, else empty.
+QVariantList KnowledgeStore::fileMetadata(const QString &displayPath)
+{
+    const QFileInfo info(displayPath);
+    if (displayPath.isEmpty() || !info.exists() || !info.isFile())
+        return {};
+    static thread_local QMimeDatabase mimeDb;
+    const QString mime = mimeDb.mimeTypeForFile(info).name();
+    return {info.size(), info.lastModified().toMSecsSinceEpoch(),
+            mime.isEmpty() ? QVariant() : QVariant(mime)};
+}
+
 bool KnowledgeStore::ensureFileRow(const QString &pathKey, const QString &displayPath,
                                    QString *fileId, QString *error)
 {
     QSqlQuery existing(m_db);
-    if (!run(existing, QStringLiteral("SELECT file_id FROM files WHERE path_key = ?"), {pathKey},
+    if (!run(existing, QStringLiteral("SELECT file_id, mtime_ms FROM files WHERE path_key = ?"), {pathKey},
              error)) {
         return false;
     }
     if (existing.next()) {
         *fileId = existing.value(0).toString();
+        // Rows created before metadata capture have NULL mtime/mime; fill them
+        // the first time the file is touched again (never a crawl).
+        if (existing.value(1).isNull()) {
+            const QVariantList meta = fileMetadata(displayPath);
+            if (!meta.isEmpty()) {
+                QSqlQuery fill(m_db);
+                QString ignored;
+                run(fill,
+                    QStringLiteral("UPDATE files SET size_bytes = ?, mtime_ms = ?, mime_type = ? "
+                                   "WHERE file_id = ? AND mtime_ms IS NULL"),
+                    {meta.at(0), meta.at(1), meta.at(2), *fileId}, &ignored);
+            }
+        }
         return true;
     }
 
     const QString id = newId();
     const qint64 now = nowMs();
+    // size, mtime and mime for the gallery, board icons and the calendar's
+    // Modified source. Runs on the store's worker thread; one stat plus a
+    // mime sniff of this one file, only when its row is first created.
+    QVariantList meta = fileMetadata(displayPath);
+    if (meta.isEmpty())
+        meta = {QVariant(), QVariant(), QVariant()};
     QSqlQuery insert(m_db);
     if (!run(insert,
-             QStringLiteral("INSERT INTO files (file_id, path_key, path, rating, created_ms, "
-                            "updated_ms) VALUES (?, ?, ?, 0, ?, ?)"),
-             {id, pathKey, displayPath, now, now}, error)) {
+             QStringLiteral("INSERT INTO files (file_id, path_key, path, rating, size_bytes, "
+                            "mtime_ms, mime_type, created_ms, updated_ms) "
+                            "VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?)"),
+             {id, pathKey, displayPath, meta.at(0), meta.at(1), meta.at(2), now, now}, error)) {
         // Another connection may have registered the same path between the
         // SELECT and the INSERT; re-read instead of failing a harmless race.
         QSqlQuery retry(m_db);

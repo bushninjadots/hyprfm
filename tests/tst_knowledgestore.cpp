@@ -3,6 +3,8 @@
 #include <QDate>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -186,6 +188,8 @@ private slots:
     void queryFiltersPaginatesAndCounts();
     void queryRejectsUnknownFieldsAndBindsInjectionStrings();
     void callsFromAnotherThreadFailSoft();
+    void newRowsCaptureFileMetadata();
+    void symlinkedFolderScopeMatchesCanonicalKeys();
 };
 
 void TestKnowledgeStore::freshDatabaseMigratesToVersionOne()
@@ -1611,6 +1615,93 @@ void TestKnowledgeStore::callsFromAnotherThreadFailSoft()
                  .value(QStringLiteral("rating"))
                  .toInt(),
              0);
+}
+
+void TestKnowledgeStore::newRowsCaptureFileMetadata()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    KnowledgeStore store(dir.filePath(QStringLiteral("knowledge.sqlite")));
+    QString error;
+    QVERIFY2(store.open(&error), qPrintable(error));
+
+    // A real PNG header so the mime sniff has something to read.
+    const QString png = dir.filePath(QStringLiteral("shot.png"));
+    {
+        QFile f(png);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(QByteArray::fromHex("89504e470d0a1a0a0000000d49484452"));
+        f.write(QByteArray(64, '\0'));
+    }
+    const QString id = store.fileIdForPath(png, &error);   // the only production row creator
+    QVERIFY2(!id.isEmpty(), qPrintable(error));
+
+    // A row made by an older build (no metadata) is filled when touched again.
+    const QString txt = dir.filePath(QStringLiteral("note.txt"));
+    {
+        QFile f(txt);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("hello");
+    }
+    const QString oldId = store.fileIdForPath(txt, &error);
+    QVERIFY(!oldId.isEmpty());
+    {
+        RawConnection raw(store.databasePath());
+        QVERIFY(raw.open(&error));
+        raw.exec(QStringLiteral("UPDATE files SET size_bytes = NULL, mtime_ms = NULL, mime_type = NULL WHERE file_id = ?"), {oldId});
+    }
+    QCOMPARE(store.fileIdForPath(txt, &error), oldId);
+
+    const QVariantMap result = store.query(
+        {{QStringLiteral("version"), 1},
+         {QStringLiteral("all"), QVariantList{QVariantMap{{QStringLiteral("field"), QStringLiteral("path")},
+                                                           {QStringLiteral("op"), QStringLiteral("prefix")},
+                                                           {QStringLiteral("value"), KnowledgeStore::normalizePathKey(dir.path()) + QLatin1Char('/')}}}}},
+        50, 0, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QHash<QString, QVariantMap> byName;
+    for (const QVariant &row : result.value(QStringLiteral("rows")).toList())
+        byName.insert(QFileInfo(row.toMap().value(QStringLiteral("path")).toString()).fileName(), row.toMap());
+    QCOMPARE(byName.size(), 2);
+    const QVariantMap shot = byName.value(QStringLiteral("shot.png"));
+    QCOMPARE(shot.value(QStringLiteral("mime_type")).toString(), QStringLiteral("image/png"));
+    QCOMPARE(shot.value(QStringLiteral("size_bytes")).toLongLong(), QFileInfo(png).size());
+    QCOMPARE(shot.value(QStringLiteral("mtime_ms")).toLongLong(),
+             QFileInfo(png).lastModified().toMSecsSinceEpoch());
+    const QVariantMap note = byName.value(QStringLiteral("note.txt"));
+    QCOMPARE(note.value(QStringLiteral("mime_type")).toString(), QStringLiteral("text/plain"));
+    QCOMPARE(note.value(QStringLiteral("size_bytes")).toLongLong(), 5);
+    QVERIFY(note.value(QStringLiteral("mtime_ms")).toLongLong() > 0);
+}
+
+void TestKnowledgeStore::symlinkedFolderScopeMatchesCanonicalKeys()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    KnowledgeStore store(dir.filePath(QStringLiteral("knowledge.sqlite")));
+    QString error;
+    QVERIFY2(store.open(&error), qPrintable(error));
+    QVERIFY(QDir(dir.path()).mkdir(QStringLiteral("real")));
+    const QString link = dir.filePath(QStringLiteral("alias"));
+    QVERIFY(QFile::link(dir.filePath(QStringLiteral("real")), link));
+    const QString viaLink = link + QStringLiteral("/a.txt");
+    {
+        QFile f(viaLink);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("a");
+    }
+    QVERIFY(!store.fileIdForPath(viaLink, &error).isEmpty());
+
+    auto prefixQuery = [&](const QString &prefix) {
+        return store.query({{QStringLiteral("version"), 1},
+                            {QStringLiteral("all"), QVariantList{QVariantMap{
+                                 {QStringLiteral("field"), QStringLiteral("path")},
+                                 {QStringLiteral("op"), QStringLiteral("prefix")},
+                                 {QStringLiteral("value"), prefix}}}}},
+                           50, 0, &error).value(QStringLiteral("total")).toInt();
+    };
+    QCOMPARE(prefixQuery(link + QLatin1Char('/')), 0);       // the literal alias never matches
+    QCOMPARE(prefixQuery(KnowledgeStore::normalizePathKey(link) + QLatin1Char('/')), 1);
 }
 
 QTEST_GUILESS_MAIN(TestKnowledgeStore)

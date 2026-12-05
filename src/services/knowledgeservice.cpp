@@ -452,6 +452,11 @@ int KnowledgeService::requestPropertyDefinitions()
     return enqueue(RequestPropertyDefinitions, {});
 }
 
+QString KnowledgeService::pathKeyFor(const QString &path) const
+{
+    return KnowledgeStore::normalizePathKey(path);
+}
+
 int KnowledgeService::runQuery(const QVariantMap &ast, int limit, int offset)
 {
     return enqueue(RunQuery, {{QStringLiteral("ast"), ast},

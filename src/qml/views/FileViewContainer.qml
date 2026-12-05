@@ -41,15 +41,34 @@ Item {
     readonly property bool knowledgeActive: knowledgeViewType !== ""
     readonly property var knowledgeViewItem: knowledgeLoader.item
     // Writes are refused here, with this reason (remote, trash, file picker).
-    readonly property string knowledgeReadOnlyReason: {
-        const p = String(root.currentPath)
-        if (p.indexOf("trash:") === 0)
-            return qsTr("knowledge isn't stored for items in the trash")
-        if (p.indexOf("://") >= 0)
-            return qsTr("knowledge isn't stored for remote locations")
+    readonly property string knowledgeReadOnlyReason: root.readOnlyReasonFor(String(root.currentPath))
+    // fileOps classifies trash and remote (file:// stays local); archives are
+    // checked by scheme and by any archive file on the way up the path.
+    function readOnlyReasonFor(p) {
+        if (p === "")
+            return ""
         if (typeof picker !== "undefined" && picker)
             return qsTr("knowledge can't be edited from the file picker")
+        if (/^archive:/i.test(p) || /\/gvfs\/archive:/.test(p) || root.insideArchive(p))
+            return qsTr("knowledge isn't stored inside archives")
+        if (typeof fileOps !== "undefined" && fileOps) {
+            if (fileOps.isTrashPath(p))
+                return qsTr("knowledge isn't stored for items in the trash")
+            if (fileOps.isRemotePath(p))
+                return qsTr("knowledge isn't stored for remote locations")
+        }
         return ""
+    }
+    function insideArchive(p) {
+        if (typeof fileOps === "undefined" || !fileOps || p.indexOf("://") >= 0)
+            return false
+        let path = p.replace(/\/+$/, "")
+        while (path.lastIndexOf("/") > 0) {
+            if (fileOps.isArchive(path))
+                return true
+            path = path.substring(0, path.lastIndexOf("/"))
+        }
+        return false
     }
     signal knowledgePreviewRequested(string path, var orderedPaths)
     signal knowledgePropertyRequested(string key, string valueType)

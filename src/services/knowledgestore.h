@@ -149,6 +149,7 @@ private:
     void rollbackTransaction();
     void setError(QString *error, const QString &message) const;
 
+    static QVariantList fileMetadata(const QString &displayPath);
     bool ensureFileRow(const QString &pathKey, const QString &displayPath, QString *fileId,
                        QString *error);
     bool propertyInfo(const QString &key, PropertyInfo *info, QString *error) const;

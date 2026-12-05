@@ -373,8 +373,9 @@ FocusScope {
         }
     }
 
+    // Defining a property needs no selected file (board/calendar empty states).
     function defineAndThen(key, label, type, options, then) {
-        if (!root.editable)
+        if (!root.serviceReady || root.readOnly)
             return
         const id = root.service.defineProperty(key, label, type, options || [])
         const ids = []
@@ -446,6 +447,14 @@ FocusScope {
             { value: "doing", label: qsTr("Doing") },
             { value: "done", label: qsTr("Done") }
         ], function() { root.refreshDefinitions() })
+    }
+
+    function createDateProperty(key) {
+        const k = root.slug(key || "due") || "due"
+        const existing = root.definitions.find(d => d.key === k)
+        if (existing)
+            return
+        root.defineAndThen(k, k === "due" ? qsTr("Due") : key, "date", [], function() { root.refreshDefinitions() })
     }
 
     function promote(metaKey, metaValue) {

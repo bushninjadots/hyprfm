@@ -152,6 +152,22 @@ FocusScope {
         return ""
     }
 
+    // ── Paging: the model loads 200 rows a page. Keep loading until every row
+    // is here, up to maxRows; past that, say how many are not shown.
+    property int maxRows: 5000
+    readonly property int totalRows: root.queryModel ? Math.max(Number(root.queryModel.count) || 0, root.rows.length) : 0
+    readonly property bool partial: root.rows.length < root.totalRows
+    readonly property bool capped: root.partial && root.rows.length >= root.maxRows
+    readonly property string coverageText: !root.partial ? ""
+        : root.capped ? qsTr("[!] Showing the first %1 of %2 files. Narrow the folder to see the rest.").arg(root.rows.length).arg(root.totalRows)
+        : qsTr("Loading %1 of %2 files…").arg(root.rows.length).arg(root.totalRows)
+    function fetchRest() {
+        const m = root.queryModel
+        if (!m || m.loading || m.error || !root.partial || root.capped || typeof m.loadMore !== "function")
+            return
+        m.loadMore()
+    }
+
     // ── Data ──────────────────────────────────────────────────────────────
     function readRows() {
         const m = root.queryModel
@@ -168,6 +184,7 @@ FocusScope {
         return out
     }
     function rebuild() {
+        Qt.callLater(root.fetchRest)
         const next = readRows()
         const pend = Object.assign({}, root.pending)
         if (root.dateDef) {
@@ -193,6 +210,8 @@ FocusScope {
         target: root.queryModel
         ignoreUnknownSignals: true
         function onModelReset() { Qt.callLater(root.rebuild) }
+        function onCountChanged() { Qt.callLater(root.fetchRest) }
+        function onLoadingChanged() { Qt.callLater(root.fetchRest) }
         function onRowsInserted() { Qt.callLater(root.rebuild) }
         function onRowsRemoved() { Qt.callLater(root.rebuild) }
         function onDataChanged() { Qt.callLater(root.rebuild) }
@@ -403,6 +422,7 @@ FocusScope {
             spacing: 8
             visible: root.definitionsLoaded && root.dateDefs.length === 0 && !!root.queryModel && !root.queryModel.error
             Button {
+                objectName: "calendarCreateDate"
                 text: qsTr("Create a Date property")
                 enabled: root.readOnlyReason === "" && !!root.service && root.service.ready === true
                 Accessible.name: text
@@ -704,9 +724,26 @@ FocusScope {
     }
 
     Text {
+        id: coverage
+        objectName: "calendarCoverage"
+        anchors.left: parent.left
+        anchors.bottom: parent.bottom
+        anchors.margins: 8
+        width: Math.min(implicitWidth, parent.width * 0.6)
+        height: text !== "" ? Math.ceil(fontInfo.pixelSize * 1.6) : 0
+        visible: text !== ""
+        text: root.coverageText
+        color: root.capped ? Theme.error : Theme.muted
+        font.pointSize: Theme.fontSmall
+        elide: Text.ElideRight
+        Accessible.role: Accessible.StaticText
+        Accessible.name: text
+    }
+
+    Text {
         id: statusLine
         objectName: "calendarStatus"
-        anchors.left: parent.left
+        anchors.left: coverage.visible ? coverage.right : parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.margins: 8

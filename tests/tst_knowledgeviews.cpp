@@ -62,6 +62,12 @@ public:
 
     bool ready() const { return m_ready; }
     QString error() const { return m_error; }
+    // Same contract as KnowledgeService::pathKeyFor: the canonical spelling.
+    Q_INVOKABLE QString pathKeyFor(const QString &path) const
+    {
+        const QString canonical = QFileInfo(path).canonicalFilePath();
+        return canonical.isEmpty() ? QDir::cleanPath(path) : canonical;
+    }
     void setReady(bool ready, const QString &error = {})
     {
         m_ready = ready;
@@ -316,7 +322,10 @@ public:
     QString m_error;
     int refreshes = 0;
 
-    int count() const { return int(list.size()); }
+    QList<QVariantMap> rest;      // rows the "server" still holds; loadMore pages them in
+    int pageSize = 200;
+    int loadMores = 0;
+    int count() const { return int(list.size() + rest.size()); }
     int rowCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : int(list.size()); }
     QVariant data(const QModelIndex &index, int role) const override
     {
@@ -362,7 +371,27 @@ public:
         }
     }
     Q_INVOKABLE void refresh() { ++refreshes; }
-    Q_INVOKABLE void loadMore() {}
+    Q_INVOKABLE void loadMore()
+    {
+        ++loadMores;
+        const int n = int(qMin<qsizetype>(pageSize, rest.size()));
+        if (n <= 0)
+            return;
+        beginInsertRows({}, int(list.size()), int(list.size()) + n - 1);
+        for (int i = 0; i < n; ++i)
+            list << rest.takeFirst();
+        endInsertRows();
+    }
+    bool canFetchMore(const QModelIndex &parent) const override { return !parent.isValid() && !rest.isEmpty(); }
+    void fetchMore(const QModelIndex &parent) override { if (!parent.isValid()) loadMore(); }
+    // A row arriving from elsewhere (fileKnowledgeChanged / another page).
+    void appendRow(const QVariantMap &row)
+    {
+        beginInsertRows({}, int(list.size()), int(list.size()));
+        list << row;
+        endInsertRows();
+        emit countChanged();
+    }
 
 signals:
     void queryChanged();
@@ -2017,6 +2046,150 @@ private slots:
         QTRY_COMPARE(app.query.m_viewType, QStringLiteral("list"));
         QQuickItem *view = app.activeSubView();
         QTRY_VERIFY(view && view->isVisible());
+    }
+    // ── Task 8 fix round ──────────────────────────────────────────────────
+    void testBoardAndCalendarPageThroughLargeFolders()
+    {
+        auto makeRows = [](int n, bool dated) {
+            QList<QVariantMap> rows;
+            for (int i = 0; i < n; ++i)
+                rows << fileRow(QStringLiteral("/w/f%1.txt").arg(i, 3, 10, QLatin1Char('0')),
+                                dated ? QVariantMap{{"due", QDate::currentDate().toString(Qt::ISODate)}}
+                                      : QVariantMap{{"status", i % 2 ? "todo" : "done"}});
+            return rows;
+        };
+        {
+            KView v;
+            v.stub.definitions = {textDef("status", "Status", "enum", statusOptions())};
+            QList<QVariantMap> rows = makeRows(450, false);
+            v.query.setRows(rows.mid(0, 200));
+            v.query.rest = rows.mid(200);
+            QVERIFY(v.load("src/qml/knowledge/KnowledgeBoardView.qml"));
+            QTRY_COMPARE(v.root->property("rows").toList().size(), 450);   // every page, not the first 200
+            int cards = 0;
+            for (const QVariant &c : v.root->property("columns").toList())
+                cards += c.toMap().value("cards").toList().size();
+            QCOMPARE(cards, 450);
+            QTRY_VERIFY(!v.h.item("boardCoverage")->isVisible());
+        }
+        {
+            KView v;                                               // bounded, and it says so
+            v.stub.definitions = {textDef("status", "Status", "enum", statusOptions())};
+            QList<QVariantMap> rows = makeRows(450, false);
+            v.query.setRows(rows.mid(0, 200));
+            v.query.rest = rows.mid(200);
+            QVERIFY(v.h.load("src/qml/knowledge/KnowledgeBoardView.qml", "harnessModel"));
+            v.root = v.h.view.rootObject();
+            v.root->setProperty("maxRows", 300);
+            v.root->setProperty("service", QVariant::fromValue(static_cast<QObject *>(&v.stub)));
+            v.root->setProperty("queryModel", QVariant::fromValue(static_cast<QObject *>(&v.query)));
+            QTRY_COMPARE(v.root->property("rows").toList().size(), 400);
+            QTest::qWait(100);
+            QCOMPARE(v.query.list.size(), 400);                    // stopped loading at the bound
+            QTRY_VERIFY(v.h.item("boardCoverage")->isVisible());
+            QCOMPARE(v.status("boardCoverage"),
+                     QStringLiteral("[!] Showing the first 400 of 450 files. Narrow the folder to see the rest."));
+        }
+        {
+            KView v;
+            v.stub.definitions = {textDef("due", "Due", "date")};
+            QList<QVariantMap> rows = makeRows(260, true);
+            v.query.setRows(rows.mid(0, 200));
+            v.query.rest = rows.mid(200);
+            QVERIFY(v.load("src/qml/knowledge/KnowledgeCalendarView.qml"));
+            QTRY_COMPARE(v.root->property("rows").toList().size(), 260);
+            const QString today = QDate::currentDate().toString(Qt::ISODate);
+            QTRY_COMPARE(v.root->property("byDate").toMap().value(today).toList().size(), 260);
+            QTRY_VERIFY(!v.h.item("calendarCoverage")->isVisible());
+        }
+    }
+
+    void testGalleryKeepsKeyboardPositionWhenRowsArrive()
+    {
+        KView v;
+        QList<QVariantMap> rows;
+        for (int i = 0; i < 30; ++i)
+            rows << fileRow(QStringLiteral("/w/p%1.png").arg(i, 2, 10, QLatin1Char('0')), {}, "image/png");
+        v.query.setRows(rows);
+        QVERIFY(v.load("src/qml/knowledge/KnowledgeGalleryView.qml"));
+        QQuickItem *grid = v.h.item("galleryGrid");
+        QTRY_COMPARE(grid->property("count").toInt(), 30);
+        QCOMPARE(grid->property("currentIndex").toInt(), 0);
+        grid->forceActiveFocus();                       // GridView's own key navigation (C++ setter)
+        for (int i = 0; i < 3; ++i)
+            QTest::keyClick(&v.h.view, Qt::Key_Right);
+        QCOMPARE(grid->property("currentIndex").toInt(), 3);
+        v.query.appendRow(fileRow("/w/zz.png", {}, "image/png"));
+        QTRY_COMPARE(grid->property("count").toInt(), 31);
+        QCOMPARE(grid->property("currentIndex").toInt(), 3);
+    }
+
+    void testSameFileViewKeyLeavesKnowledgeView()
+    {
+        App app;
+        QVERIFY(app.load());
+        QTest::qWait(200);
+        QTest::keyClick(app.window, Qt::Key_3, Qt::ControlModifier);       // the tab is now "detailed"
+        QTest::qWait(50);
+        QTest::keyClick(app.window, Qt::Key_4, Qt::ControlModifier);
+        QTRY_COMPARE(app.query.m_viewType, QStringLiteral("board"));
+        QTest::keyClick(app.window, Qt::Key_3, Qt::ControlModifier);       // same mode: no viewModeChanged
+        QTRY_COMPARE(app.query.m_viewType, QStringLiteral("list"));
+        QQuickItem *view = app.activeSubView();
+        QTRY_VERIFY(view && view->isVisible());
+        QTRY_VERIFY(inside(app.window->activeFocusItem(), view));
+    }
+
+    void testEmptyStateButtonsCreateTheProperty()
+    {
+        App app;
+        QVERIFY(app.load());
+        QTest::qWait(200);
+        QTest::keyClick(app.window, Qt::Key_4, Qt::ControlModifier);
+        QTRY_VERIFY(app.item("boardCreateStatus") && app.item("boardCreateStatus")->isVisible());
+        QQuickItem *button = app.item("boardCreateStatus");
+        // Emitted directly: no window-level test here can deliver synthetic
+        // mouse clicks offscreen; the button → inspector → define chain is the point.
+        QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
+        QTRY_COMPARE(app.knowledge.callCount("defineProperty|status|enum"), 1);
+
+        QTest::keyClick(app.window, Qt::Key_5, Qt::ControlModifier);
+        QTRY_VERIFY(app.item("calendarCreateDate") && app.item("calendarCreateDate")->isVisible());
+        button = app.item("calendarCreateDate");
+        QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
+        QTRY_COMPARE(app.knowledge.callCount("defineProperty|due|date"), 1);
+    }
+
+    void testFolderScopeResolvesSymlinksAndGuardsArchives()
+    {
+        App app;
+        QVERIFY(app.load());
+        QTemporaryDir tmp;
+        QVERIFY(QDir(tmp.path()).mkdir("real"));
+        const QString link = tmp.filePath("alias");
+        QVERIFY(QFile::link(tmp.filePath("real"), link));
+        QVariant q;
+        QVERIFY(QMetaObject::invokeMethod(app.window, "knowledgeFolderQuery", Q_RETURN_ARG(QVariant, q),
+                                          Q_ARG(QVariant, link)));
+        const QString prefix = q.toMap().value("all").toList().at(0).toMap().value("value").toString();
+        QCOMPARE(prefix, QFileInfo(tmp.filePath("real")).canonicalFilePath() + "/");
+
+        QVariant pane;
+        QVERIFY(QMetaObject::invokeMethod(app.window, "activeFileView", Q_RETURN_ARG(QVariant, pane)));
+        QObject *container = pane.value<QObject *>();
+        QVERIFY(container);
+        auto reason = [&](const QString &p) {
+            QVariant r;
+            QMetaObject::invokeMethod(container, "readOnlyReasonFor", Q_RETURN_ARG(QVariant, r), Q_ARG(QVariant, p));
+            return r.toString();
+        };
+        QCOMPARE(reason(tmp.path()), QString());
+        QCOMPARE(reason("file://" + tmp.path()), QString());               // file:// is local
+        QVERIFY(reason("sftp://host/srv").contains("remote"));
+        QVERIFY(reason("trash:///").contains("trash"));
+        QVERIFY(reason("archive:///tmp/a.zip").contains("archives"));
+        QVERIFY(reason(tmp.path() + "/bundle.tar.gz/inner").contains("archives"));
+        QVERIFY(reason("/run/user/1000/gvfs/archive:host=file%253A%252F%252F%252Ftmp%252Fa.zip/x").contains("archives"));
     }
 };
 
