@@ -1020,6 +1020,31 @@ private slots:
         QTRY_VERIFY(!banner->isVisible());
     }
 
+    void testPropertyKeySelectionDrivesDropdownIndex()
+    {
+        ViewHarness h;
+        QVERIFY(h.load(QStringLiteral("src/qml/components/FilterPanel.qml"), "viewModel"));
+        QQuickItem *panel = h.view.rootObject();
+        QVERIFY(panel);
+        QQuickItem *propertyDropdown = h.item(QStringLiteral("filterPropertyKey"));
+        QVERIFY(propertyDropdown);
+
+        panel->setProperty("propertyDefinitions", QVariantList{
+            QVariantMap{{"key", "status"}, {"label", "Status"}, {"value_type", "text"}},
+            QVariantMap{{"key", "amount"}, {"label", "Amount"}, {"value_type", "number"}},
+            QVariantMap{{"key", "enabled"}, {"label", "Enabled"}, {"value_type", "boolean"}}
+        });
+        // An empty key (and an unknown one) falls back to the first row.
+        QTRY_COMPARE(propertyDropdown->property("currentIndex").toInt(), 0);
+
+        panel->setProperty("propertyKey", QStringLiteral("enabled"));
+        QTRY_COMPARE(propertyDropdown->property("currentIndex").toInt(), 2);
+        panel->setProperty("propertyKey", QStringLiteral("amount"));
+        QTRY_COMPARE(propertyDropdown->property("currentIndex").toInt(), 1);
+        panel->setProperty("propertyKey", QStringLiteral("missing"));
+        QTRY_COMPARE(propertyDropdown->property("currentIndex").toInt(), 0);
+    }
+
     // ── Main.qml wiring ────────────────────────────────────────────────────
 
 private:

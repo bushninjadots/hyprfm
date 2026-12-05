@@ -324,6 +324,11 @@ Rectangle {
                 model: root.propertyDefinitions.map(function(definition) {
                     return definition.label || definition.key
                 })
+                // Dropdown only reports selections; the owner keeps this in
+                // sync so reopening starts on the chosen property.
+                currentIndex: Math.max(0, root.propertyDefinitions.findIndex(function(definition) {
+                    return definition.key === root.propertyKey
+                }))
                 onSelected: (index) => {
                     const definition = root.propertyDefinitions[index]
                     root.propertyKey = definition.key
