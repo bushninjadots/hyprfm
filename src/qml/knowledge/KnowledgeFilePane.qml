@@ -37,6 +37,8 @@ FocusScope {
     property bool statusIsError: false
     property var knownTags: []
     property var metadata: ({})
+    property int _metadataRequest: -1
+    readonly property bool metadataLoading: _metadataRequest >= 0
 
     readonly property bool serviceReady: !!root.service && root.service.ready === true
     readonly property bool editable: serviceReady && !readOnly && paths.length > 0
@@ -466,12 +468,27 @@ FocusScope {
         })
     }
 
+    // Async only: extract() blocks on exiftool/ffprobe, so the pane asks for
+    // extractAsync() and renders metadataReady() for the latest request.
+    readonly property var _extractor: typeof metadataExtractor !== "undefined" ? metadataExtractor : null
     function _loadMetadata() {
+        root._metadataRequest = -1
         if (!metaSection.expanded || !root.single || !root._isLocal(root.paths[0])
-                || typeof metadataExtractor === "undefined" || !metadataExtractor) {
+                || !root._extractor || typeof root._extractor.extractAsync !== "function") {
             return
         }
-        root.metadata = metadataExtractor.extract(root.paths[0]) || ({})
+        root._metadataRequest = root._extractor.extractAsync(root.paths[0])
+    }
+
+    Connections {
+        target: root._extractor
+        ignoreUnknownSignals: true
+        function onMetadataReady(requestId, path, metadata) {
+            if (requestId !== root._metadataRequest || !root.single || path !== root.paths[0])
+                return
+            root._metadataRequest = -1
+            root.metadata = metadata || ({})
+        }
     }
 
     function focusFirst() {
@@ -916,13 +933,15 @@ FocusScope {
 
                 Section {
                     id: metaSection
+                    objectName: "inspectorMetadataSection"
                     title: qsTr("Metadata")
                     expanded: false
                     onExpandedChanged: if (expanded) root._loadMetadata()
 
                     EmptyText {
                         visible: Object.keys(root.metadata).length === 0
-                        text: root.single ? qsTr("No metadata for this file.") : qsTr("Select one file to see its metadata.")
+                        text: root.metadataLoading ? qsTr("Reading metadata…")
+                            : root.single ? qsTr("No metadata for this file.") : qsTr("Select one file to see its metadata.")
                     }
                     Repeater {
                         model: Object.keys(root.metadata)
@@ -939,6 +958,7 @@ FocusScope {
                                 elide: Text.ElideRight
                             }
                             TextEdit {
+                                objectName: "inspectorMetaValue_" + metaRow.modelData
                                 Layout.fillWidth: true
                                 readOnly: true
                                 selectByMouse: true

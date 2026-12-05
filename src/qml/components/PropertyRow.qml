@@ -160,8 +160,16 @@ Item {
         Item {
             id: textBox
             property bool editing: edit.activeFocus
-            implicitHeight: editing ? Math.min(edit.contentHeight, edit.font.pixelSize * 1.6 * 6) + Theme.spacing
-                                    : Theme.compactControlSize
+            // Grows with the text up to 6 lines, then scrolls. The font is set
+            // in points, so font.pixelSize is -1: measure the line instead.
+            implicitHeight: editing
+                ? Math.max(Theme.compactControlSize, Math.min(edit.contentHeight, lineMetrics.height * 6) + Theme.spacing)
+                : Theme.compactControlSize
+
+            FontMetrics {
+                id: lineMetrics
+                font: edit.font
+            }
 
             function startEdit() {
                 edit.text = root.mixed || !root.hasValue ? "" : String(root.value)

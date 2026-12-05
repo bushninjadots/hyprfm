@@ -1,6 +1,9 @@
 #include "services/metadataextractor.h"
 
+#include <QCoreApplication>
 #include <QFileInfo>
+#include <QPointer>
+#include <QThreadPool>
 #include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -56,6 +59,22 @@ bool hasExec(const QString &name)
 MetadataExtractor::MetadataExtractor(QObject *parent)
     : QObject(parent)
 {
+}
+
+int MetadataExtractor::extractAsync(const QString &path)
+{
+    const int id = ++m_nextRequestId;
+    QPointer<MetadataExtractor> self(this);
+    QThreadPool::globalInstance()->start([self, id, path] {
+        // A private extractor: the class is stateless, and the worker must
+        // not touch an object the GUI thread may be destroying.
+        const QVariantMap meta = MetadataExtractor().extract(path);
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, id, path, meta] {
+            if (self)
+                emit self->metadataReady(id, path, meta);
+        }, Qt::QueuedConnection);
+    });
+    return id;
 }
 
 bool MetadataExtractor::hasExifSupport() const

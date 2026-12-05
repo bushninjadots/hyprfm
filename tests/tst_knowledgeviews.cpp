@@ -8,6 +8,7 @@
 #include <QTest>
 #include <QSignalSpy>
 #include <QTimer>
+#include <QImage>
 #include <QRegularExpression>
 #include <QQmlExpression>
 #include <QQmlApplicationEngine>
@@ -213,6 +214,33 @@ static QVariantMap textDef(const QString &key, const QString &label, const QStri
     return {{"key", key}, {"label", label}, {"value_type", type}, {"options", options}};
 }
 
+// Fails loudly if the pane ever calls the blocking extract(); answers
+// extractAsync() late, like a slow ffprobe would.
+class MetadataStub : public QObject
+{
+    Q_OBJECT
+public:
+    int blockingCalls = 0;
+    QStringList asyncPaths;
+    int nextId = 0;
+    Q_INVOKABLE QVariantMap extract(const QString &)
+    {
+        ++blockingCalls;
+        return {};
+    }
+    Q_INVOKABLE int extractAsync(const QString &path)
+    {
+        const int id = ++nextId;
+        asyncPaths << path;
+        QTimer::singleShot(150, this, [=] {
+            emit metadataReady(id, path, QVariantMap{{"Camera", QStringLiteral("Test %1").arg(id)}});
+        });
+        return id;
+    }
+signals:
+    void metadataReady(int requestId, const QString &path, const QVariantMap &metadata);
+};
+
 class TestKnowledgeViews : public QObject
 {
     Q_OBJECT
@@ -221,6 +249,7 @@ class TestKnowledgeViews : public QObject
     struct Pane {
         ViewHarness h;
         KnowledgeStub stub;
+        MetadataStub metadata;
         QQuickItem *root = nullptr;
         QStringList paths;
 
@@ -232,6 +261,7 @@ class TestKnowledgeViews : public QObject
             h.files.createFiles(names);
             for (const QString &n : names)
                 paths << h.files.path() + "/" + n;
+            h.extraContext = [this](QQmlContext *ctx) { ctx->setContextProperty("metadataExtractor", &metadata); };
             if (!h.load(QStringLiteral("src/qml/knowledge/KnowledgeFilePane.qml"), "harnessModel"))
                 return false;
             root = h.view.rootObject();
@@ -445,6 +475,103 @@ private slots:
         notes->forceActiveFocus();
         QTest::keyClick(&p.h.view, Qt::Key_Delete);
         QVERIFY(p.stub.calls.contains(QStringLiteral("setValue|%1|notes|<clear>").arg(path)));
+    }
+
+    // The text editor must be visible and sized while editing (the font is in
+    // points, so font.pixelSize is -1), and grow with Shift+Enter lines.
+    void testTextEditorIsVisibleAndGrowsWhileEditing()
+    {
+        Pane p;
+        QVERIFY(p.load(1));
+        p.stub.definitions << textDef("notes", "Notes", "text");
+        p.start();
+        QTRY_VERIFY(p.loaded());
+        QTRY_VERIFY(p.item("inspectorProperty_notes"));
+        QQuickItem *row = p.item("inspectorProperty_notes");
+        const qreal idleHeight = row->height();
+        row->forceActiveFocus();
+        QTest::keyClick(&p.h.view, Qt::Key_Return);
+
+        QQuickItem *editor = p.item("propertyTextEditor_notes");
+        QVERIFY(editor);
+        QTRY_VERIFY(editor->hasActiveFocus());
+        QVERIFY(editor->isVisible());
+        QQuickItem *flick = editor->parentItem() ? editor->parentItem()->parentItem() : nullptr;   // contentItem -> Flickable
+        QVERIFY(flick);
+        QTRY_VERIFY2(flick->height() >= editor->property("contentHeight").toReal(),
+                     qPrintable(QStringLiteral("viewport %1 < one line %2").arg(flick->height())
+                                .arg(editor->property("contentHeight").toReal())));
+        QVERIFY(row->height() >= idleHeight);
+
+        typeText(&p.h.view, "a");
+        for (int i = 0; i < 3; ++i) {
+            QTest::keyClick(&p.h.view, Qt::Key_Return, Qt::ShiftModifier);
+            typeText(&p.h.view, "b");
+        }
+        QTRY_VERIFY2(row->height() > idleHeight * 2,
+                     qPrintable(QStringLiteral("row %1 vs idle %2").arg(row->height()).arg(idleHeight)));
+        // Past six lines it stops growing and scrolls.
+        for (int i = 0; i < 10; ++i) {
+            QTest::keyClick(&p.h.view, Qt::Key_Return, Qt::ShiftModifier);
+            typeText(&p.h.view, "c");
+        }
+        QTRY_VERIFY(editor->property("contentHeight").toReal() > flick->height());
+        QTest::keyClick(&p.h.view, Qt::Key_Return);
+        QVERIFY(p.stub.calls.last().startsWith(QStringLiteral("setValue|%1|notes|a\nb").arg(p.paths[0])));
+    }
+
+    // Opening Metadata and changing the selection with it open must use
+    // extractAsync() only; the pane stays responsive while it is pending.
+    void testMetadataUsesTheAsyncExtractorOnly()
+    {
+        Pane p;
+        QVERIFY(p.load(2));
+        p.start();
+        QTRY_VERIFY(p.loaded());
+        QVariantList first{p.paths[0]};
+        p.root->setProperty("paths", first);
+        QTRY_COMPARE(p.root->property("rows").toList().size(), 1);
+
+        QQuickItem *section = p.item("inspectorMetadataSection");
+        QVERIFY(section);
+        section->setProperty("expanded", true);
+        QTRY_COMPARE(p.metadata.asyncPaths, QStringList{p.paths[0]});
+        QVERIFY(p.root->property("metadataLoading").toBool());
+        // Still responsive while the extractor works: a rating key goes through.
+        p.item("inspectorRating")->forceActiveFocus();
+        QTest::keyClick(&p.h.view, Qt::Key_2);
+        QCOMPARE(p.stub.callCount("setRating|"), 1);
+        QTRY_VERIFY(ViewHarness::findItem(p.root, QStringLiteral("inspectorMetaValue_Camera")));
+        QCOMPARE(ViewHarness::findItem(p.root, QStringLiteral("inspectorMetaValue_Camera"))->property("text").toString(),
+                 QStringLiteral("Test 1"));
+
+        QVariantList second{p.paths[1]};
+        p.root->setProperty("paths", second);
+        QTRY_COMPARE(p.metadata.asyncPaths.size(), 2);
+        QCOMPARE(p.metadata.asyncPaths.last(), p.paths[1]);
+        auto camera = [&] {
+            QQuickItem *v = ViewHarness::findItem(p.root, QStringLiteral("inspectorMetaValue_Camera"));
+            return v ? v->property("text").toString() : QString();
+        };
+        QTRY_COMPARE(camera(), QStringLiteral("Test 2"));
+        QCOMPARE(p.metadata.blockingCalls, 0);
+    }
+
+    // The real extractor answers on the GUI thread with the request id.
+    void testRealExtractAsyncSignalsBack()
+    {
+        QTemporaryDir dir;
+        const QString png = dir.filePath("p.png");
+        QImage img(4, 3, QImage::Format_RGB32);
+        img.fill(Qt::black);
+        QVERIFY(img.save(png));
+        MetadataExtractor extractor;
+        QSignalSpy ready(&extractor, &MetadataExtractor::metadataReady);
+        const int id = extractor.extractAsync(png);
+        QTRY_COMPARE(ready.size(), 1);
+        QCOMPARE(ready.first().at(0).toInt(), id);
+        QCOMPARE(ready.first().at(1).toString(), png);
+        QVERIFY(!ready.first().at(2).toMap().isEmpty());
     }
 
     void testAddPropertyDefinesAndFocusesTheNewRow()
