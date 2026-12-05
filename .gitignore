@@ -10,3 +10,4 @@ CLAUDE.md
 .claude/
 docs/*
 !docs/screenshots/
+build-release/
