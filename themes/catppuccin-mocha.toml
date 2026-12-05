@@ -12,9 +12,31 @@ success = "#a6e3a1"
 warning = "#f9e2af"
 error = "#f38ba8"
 
+# knowledge layer: optional roles; omitted keys derive in Theme.qml
+# tag_fill / tag_text are optional overrides; leaving them unset lets the
+# eight [labels] slot colours tint each chip.
+rating = "#89b4fa"
+focus_ring = "#89b4fa"
+selection = "#3e4b6b"
+calendar_today = "#89b4fa"
+calendar_weekend = "#181825"
+board_column = "#181825"
+board_card = "#313244"
+editor_bg = "#1e1e2e"
+code_bg = "#181825"
+link = "#89b4fa"
+
 [terminal]
 # ANSI colours 0-15 of the built-in terminal, from the Catppuccin Mocha scheme.
 palette = [
     "#45475a", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5", "#a6adc8",
     "#585b70", "#f37799", "#89d88b", "#ebd391", "#74a8fc", "#f2aede", "#6bd7ca", "#bac2de",
+]
+
+[labels]
+# Eight tag/status slot colours: ANSI 1-6 then bright 9-10.
+# All eight or none, like the terminal palette.
+palette = [
+    "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa",
+    "#f5c2e7", "#94e2d5", "#f37799", "#89d88b",
 ]

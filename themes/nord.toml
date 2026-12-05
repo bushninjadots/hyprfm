@@ -12,9 +12,31 @@ success = "#a3be8c"
 warning = "#ebcb8b"
 error = "#bf616a"
 
+# knowledge layer: optional roles; omitted keys derive in Theme.qml
+# tag_fill / tag_text are optional overrides; leaving them unset lets the
+# eight [labels] slot colours tint each chip.
+rating = "#88c0d0"
+focus_ring = "#88c0d0"
+selection = "#495e6b"
+calendar_today = "#88c0d0"
+calendar_weekend = "#272c36"
+board_column = "#272c36"
+board_card = "#3b4252"
+editor_bg = "#2e3440"
+code_bg = "#272c36"
+link = "#88c0d0"
+
 [terminal]
 # ANSI colours 0-15 of the built-in terminal, from the Nord scheme.
 palette = [
     "#3b4252", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead", "#88c0d0", "#e5e9f0",
     "#596377", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead", "#8fbcbb", "#eceff4",
+]
+
+[labels]
+# Eight tag/status slot colours: ANSI 1-6 then bright 9-10.
+# All eight or none, like the terminal palette.
+palette = [
+    "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1",
+    "#b48ead", "#88c0d0", "#bf616a", "#a3be8c",
 ]
