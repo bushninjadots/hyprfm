@@ -675,6 +675,7 @@ GridView {
             width: root.iconSize
             height: root.iconSize
             source: "image://icon/" + delegateItem.fileIconName + "?theme=" + config.iconTheme + "&r=" + config.iconRevision
+                    + (delegateItem.isDir && Theme.hasFolderTint ? "&color=" + Theme.folderTint : "")
             sourceSize: Qt.size(root.iconRequestSize, root.iconRequestSize)
             asynchronous: true
         }
@@ -828,14 +829,14 @@ GridView {
                 if (folderDropArea.containsDrag)
                     return Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.35)
                 if (delegateItem.isSelected)
-                    return Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.2)
+                    return Qt.rgba(Theme.highlight.r, Theme.highlight.g, Theme.highlight.b, 0.2)
                 if (ma.containsMouse)
                     return Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.07)
                 return "transparent"
             }
             Behavior on color { ColorAnimation { duration: Theme.animDuration } }
             border.color: folderDropArea.containsDrag ? Theme.accent
-                        : delegateItem.isSelected ? Theme.accent : "transparent"
+                        : delegateItem.isSelected ? Theme.highlight : "transparent"
             border.width: folderDropArea.containsDrag ? 2
                         : delegateItem.isSelected ? 2 : 0
         }

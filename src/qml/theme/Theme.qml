@@ -33,6 +33,17 @@ QtObject {
     property color editorBg: _optionalRole("editor_bg", base)
     property color codeBg: _optionalRole("code_bg", mantle)
     property color link: _optionalRole("link", accent)
+    // Folder-icon tint and selection highlight. Themes may map both from their
+    // palette (Matugen uses tertiary/secondary); otherwise they follow accent
+    // and folders keep the icon theme's own colours.
+    property color folder: _optionalRole("folder", accent)
+    property color highlight: _optionalRole("highlight", accent)
+    readonly property bool hasFolderTint: {
+        if (themeRevision < 0)
+            return false
+        return theme.hasColor("folder")
+    }
+    readonly property string folderTint: _hexChannel(folder.r) + _hexChannel(folder.g) + _hexChannel(folder.b)
     // Eight tag/status colours: the theme's [labels], else ANSI 1-6 then 9-10,
     // else eight OKLCH slots derived from the accent.
     readonly property var labelPalette: {
@@ -123,6 +134,12 @@ QtObject {
         return Qt.rgba(from.r + (to.r - from.r) * amount,
                        from.g + (to.g - from.g) * amount,
                        from.b + (to.b - from.b) * amount, 1.0)
+    }
+
+    // Bare RRGGBB (no '#') for the icon provider's ?color= tint parameter.
+    function _hexChannel(value) {
+        var n = Math.round(Math.max(0, Math.min(1, value)) * 255).toString(16)
+        return n.length < 2 ? "0" + n : n
     }
 
     function _linearChannel(value) {
@@ -308,6 +325,14 @@ QtObject {
     }
 
     Behavior on link {
+        ColorAnimation { duration: root.animDurationSlow; easing.type: root.animEasingTransition; easing.bezierCurve: root.animBezierCurve }
+    }
+
+    Behavior on folder {
+        ColorAnimation { duration: root.animDurationSlow; easing.type: root.animEasingTransition; easing.bezierCurve: root.animBezierCurve }
+    }
+
+    Behavior on highlight {
         ColorAnimation { duration: root.animDurationSlow; easing.type: root.animEasingTransition; easing.bezierCurve: root.animBezierCurve }
     }
 

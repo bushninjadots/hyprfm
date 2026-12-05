@@ -380,6 +380,7 @@ FocusScope {
                             width: root.millerIconSize; height: root.millerIconSize
                             anchors.verticalCenter: parent.verticalCenter
                             source: "image://icon/" + parentDelegate.fileIconName + "?theme=" + config.iconTheme + "&r=" + config.iconRevision
+                                    + (parentDelegate.isDir && Theme.hasFolderTint ? "&color=" + Theme.folderTint : "")
                             sourceSize: Qt.size(root.millerIconSize * Screen.devicePixelRatio,
                                                 root.millerIconSize * Screen.devicePixelRatio)
                             asynchronous: true
@@ -873,14 +874,14 @@ FocusScope {
                         if (folderDropArea.containsDrag)
                             return Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.3)
                         if (currentDelegate.isSelected)
-                            return Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.2)
+                            return Qt.rgba(Theme.highlight.r, Theme.highlight.g, Theme.highlight.b, 0.2)
                         if (currentDelegateMa.containsMouse)
                             return Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.05)
                         if (currentDelegate.index % 2 === 1)
                             return Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.025)
                         return "transparent"
                     }
-                    border.color: folderDropArea.containsDrag ? Theme.accent : (currentDelegate.isSelected ? Theme.accent : "transparent")
+                    border.color: folderDropArea.containsDrag ? Theme.accent : (currentDelegate.isSelected ? Theme.highlight : "transparent")
                     border.width: folderDropArea.containsDrag ? 2 : (currentDelegate.isSelected ? 1 : 0)
 
                     Row {
@@ -901,6 +902,7 @@ FocusScope {
                                 visible: !millerThumb.visible
                                 opacity: currentDelegate.fileName.startsWith(".") ? Theme.hiddenIconOpacity : 1
                                 source: "image://icon/" + currentDelegate.fileIconName + "?theme=" + config.iconTheme + "&r=" + config.iconRevision
+                                        + (currentDelegate.isDir && Theme.hasFolderTint ? "&color=" + Theme.folderTint : "")
                                 sourceSize: Qt.size((root.millerIconSize + 2) * Screen.devicePixelRatio,
                                                     (root.millerIconSize + 2) * Screen.devicePixelRatio)
                                 asynchronous: true
@@ -1537,6 +1539,7 @@ FocusScope {
                                     width: 14; height: 14
                                     anchors.verticalCenter: parent.verticalCenter
                                     source: "image://icon/" + fileIconName + "?theme=" + config.iconTheme + "&r=" + config.iconRevision
+                                            + (isDir && Theme.hasFolderTint ? "&color=" + Theme.folderTint : "")
                                     opacity: fileName.startsWith(".") ? Theme.hiddenIconOpacity : 1
                                     sourceSize: Qt.size(14 * Screen.devicePixelRatio,
                                                         14 * Screen.devicePixelRatio)

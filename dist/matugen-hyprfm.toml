@@ -42,6 +42,10 @@ board_card = "{{colors.surface_container.default.hex}}"
 editor_bg = "{{colors.surface.default.hex}}"
 code_bg = "{{colors.surface_container_low.default.hex}}"
 link = "{{colors.primary.default.hex}}"
+# Folder icons get a wallpaper tint; selection uses a second wallpaper hue so
+# "selected" stays distinct from "primary action" in every scheme.
+folder = "{{colors.tertiary.default.hex}}"
+highlight = "{{colors.secondary.default.hex}}"
 
 [terminal]
 # ANSI 0-15, mapped from Material 3 roles. Bold/bright slots are lifted.

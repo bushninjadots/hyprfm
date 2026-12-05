@@ -1138,6 +1138,7 @@ FocusScope {
                                 visible: !detThumb.visible
                                 opacity: detRow.fileName.startsWith(".") ? Theme.hiddenIconOpacity : 1
                                 source: "image://icon/" + detRow.fileIconName + "?theme=" + config.iconTheme + "&r=" + config.iconRevision
+                                        + (detRow.isDir && Theme.hasFolderTint ? "&color=" + Theme.folderTint : "")
                                 sourceSize: Qt.size(root.detailIconSize * Screen.devicePixelRatio,
                                                     root.detailIconSize * Screen.devicePixelRatio)
                                 asynchronous: true
@@ -1310,7 +1311,7 @@ FocusScope {
                         if (folderDropArea.containsDrag)
                             return Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.3)
                         if (detRow.isSelected)
-                            return Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.2)
+                            return Qt.rgba(Theme.highlight.r, Theme.highlight.g, Theme.highlight.b, 0.2)
                         if (rowMa.containsMouse)
                             return Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.05)
                         // Alternating rows
@@ -1319,7 +1320,7 @@ FocusScope {
                         return Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.025)
                     }
                     Behavior on color { ColorAnimation { duration: Theme.animDuration } }
-                    border.color: folderDropArea.containsDrag ? Theme.accent : (detRow.isSelected ? Theme.accent : "transparent")
+                    border.color: folderDropArea.containsDrag ? Theme.accent : (detRow.isSelected ? Theme.highlight : "transparent")
                     border.width: folderDropArea.containsDrag ? 2 : (detRow.isSelected ? 1 : 0)
 
                     Row {
