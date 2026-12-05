@@ -8,6 +8,7 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QKeySequence>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <sstream>
 #include <climits>
@@ -117,6 +118,8 @@ const ShortcutSpec kShortcutSpecs[] = {
     {"settings", "Open Settings"},
     {"edit_config", "Edit config.toml"},
     {"keyboard_shortcuts", "Open Keyboard Shortcuts"},
+    {"toggle_inspector", "Toggle Inspector"},
+    {"inspector_dock", "Toggle Inspector Dock"},
 };
 
 QStringList iconSearchDirs()
@@ -210,6 +213,8 @@ QMap<QString, QString> ConfigManager::s_defaultShortcuts = {
     {"settings", "Ctrl+,"},
     {"edit_config", "Ctrl+Shift+,"},
     {"keyboard_shortcuts", "Ctrl+?"},
+    {"toggle_inspector", "Ctrl+I"},
+    {"inspector_dock", "Ctrl+Shift+I"},
 };
 
 ConfigManager::ConfigManager(const QString &configPath, QObject *parent, const QStringList &themesDirs,
@@ -988,7 +993,8 @@ void ConfigManager::seedDocumentedConfig()
 QStringList ConfigManager::knownListColumns()
 {
     return {"name", "size", "modified", "type", "permissions", "owner", "group",
-            "created", "accessed", "extension", "mime", "git", "symlink"};
+            "created", "accessed", "extension", "mime", "git", "symlink",
+            "rating", "tags", "pages"};
 }
 
 // Drops unknown/duplicate keys, keeps "name" present, fills every width with
@@ -999,13 +1005,19 @@ void ConfigManager::setListColumnsNormalized(const QStringList &columns, const Q
         {"size", 110}, {"modified", 140}, {"type", 80}, {"permissions", 90},
         {"owner", 90}, {"group", 90}, {"created", 140}, {"accessed", 140},
         {"extension", 70}, {"mime", 160}, {"git", 70}, {"symlink", 180},
+        {"rating", 70}, {"tags", 170}, {"pages", 70},
     };
+    static const QRegularExpression propertyColumnPattern(
+        QStringLiteral("^prop:[A-Za-z0-9_.-]{1,64}$"));
     constexpr int kMinWidth = 40;
     const QStringList known = knownListColumns();
+    auto isKnownColumn = [&known](const QString &key) {
+        return known.contains(key) || propertyColumnPattern.match(key).hasMatch();
+    };
 
     QStringList normalized;
     for (const QString &c : columns) {
-        if (known.contains(c) && !normalized.contains(c))
+        if (isKnownColumn(c) && !normalized.contains(c))
             normalized.append(c);
     }
     if (!normalized.contains("name"))
@@ -1015,8 +1027,12 @@ void ConfigManager::setListColumnsNormalized(const QStringList &columns, const Q
     m_listColumns = normalized;
 
     m_listColumnWidths = defaultWidths;
+    for (const QString &column : normalized) {
+        if (column.startsWith(QStringLiteral("prop:")))
+            m_listColumnWidths.insert(column, 160);
+    }
     for (auto it = widths.constBegin(); it != widths.constEnd(); ++it) {
-        if (defaultWidths.contains(it.key()))
+        if (defaultWidths.contains(it.key()) || propertyColumnPattern.match(it.key()).hasMatch())
             m_listColumnWidths[it.key()] = qMax(kMinWidth, it.value().toInt());
     }
 }

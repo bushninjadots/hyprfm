@@ -4,7 +4,9 @@
 #include <QFileSystemWatcher>
 #include <QTimer>
 #include <QFileInfo>
+#include <QHash>
 #include <QStorageInfo>
+#include <QPointer>
 #include <QFutureWatcher>
 #include <QDir>
 #include <QList>
@@ -17,6 +19,7 @@
 #include <memory>
 
 class GitStatusService;
+class KnowledgeService;
 
 class FileSystemModel : public QAbstractListModel
 {
@@ -64,6 +67,10 @@ public:
         FileExtensionRole,
         MimeTypeRole,
         SymlinkTargetRole,
+        KnowledgeSummaryRole,
+        RatingRole,
+        TagsRole,
+        PageCountRole,
     };
     Q_ENUM(Roles)
 
@@ -109,6 +116,8 @@ public:
     void setSynchronousReload(bool on) { m_synchronousReload = on; }
 
     void setGitStatusService(GitStatusService *service);
+    void setKnowledgeService(KnowledgeService *service);
+    Q_INVOKABLE void refreshKnowledgeForVisibleRows();
 
     qint64 diskFree() const;
     qint64 diskTotal() const;
@@ -246,4 +255,27 @@ private:
     bool m_isLoading = false;
     QString m_loadError;
     void setLoadError(int error);
+
+private slots:
+    void handleKnowledgeBatchReady(int requestId, const QVariantList &rows);
+    void handleKnowledgeChanged(const QString &pathKey);
+
+private:
+    static bool isLocalKnowledgePath(const QString &path);
+    static QString knowledgeCacheKey(const QString &path);
+    QVariantMap knowledgeForPath(const QString &path, bool allowRequest) const;
+    void queueKnowledgePath(const QString &path);
+    void dispatchKnowledgeRequest();
+    void requestAllKnowledgeForSort();
+    void sortEntriesByRating(QList<Entry> *entries) const;
+    void sortCurrentRowsByRating();
+
+    QPointer<QObject> m_knowledgeService;
+    QTimer m_knowledgeDebounce;
+    QHash<QString, QVariantMap> m_knowledgeCache;
+    QHash<QString, QString> m_knowledgePathKeys;
+    QHash<QString, QString> m_knowledgePendingPaths;
+    QStringList m_knowledgeLatestPaths;
+    QStringList m_knowledgeRecentPaths;
+    int m_knowledgeLatestRequestId = -1;
 };

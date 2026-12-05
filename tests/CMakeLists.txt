@@ -143,12 +143,14 @@ add_executable(tst_filesystemmodel tst_filesystemmodel.cpp
     ${CMAKE_SOURCE_DIR}/src/models/filesystemmodel.cpp
     ${CMAKE_SOURCE_DIR}/src/services/xdgtrash.cpp
     ${CMAKE_SOURCE_DIR}/src/services/gitstatusservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/knowledgeservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/knowledgestore.cpp
 )
 target_include_directories(tst_filesystemmodel PRIVATE
     ${CMAKE_SOURCE_DIR}/src
     ${CMAKE_SOURCE_DIR}/src/third_party
 )
-target_link_libraries(tst_filesystemmodel PRIVATE Qt6::Test Qt6::Core Qt6::Gui Qt6::Svg Qt6::Concurrent)
+target_link_libraries(tst_filesystemmodel PRIVATE Qt6::Test Qt6::Core Qt6::Gui Qt6::Svg Qt6::Concurrent Qt6::Sql)
 add_test(NAME tst_filesystemmodel COMMAND tst_filesystemmodel)
 
 add_executable(tst_detailedview tst_detailedview.cpp viewharness.h

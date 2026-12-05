@@ -25,6 +25,37 @@ private slots:
     // delegate reads model roles through `required property`, so referencing
     // hasPdfPreview without declaring it left it undefined, silently falsy,
     // and every PDF fell back to the icon with no error anywhere.
+    void testKnowledgeColumnsAndShortcutsRoundTrip()
+    {
+        Harness h;
+        QVERIFY(h.load());
+        const QStringList columns{"name", "rating", "tags", "pages", "prop:status"};
+        const QVariantMap widths{{"rating", 88}, {"tags", 190}, {"pages", 66},
+                                 {"prop:status", 175}};
+        h.config->saveListColumns(columns, widths);
+        QTRY_VERIFY(h.item("headerColumn_rating"));
+        QVERIFY(h.item("headerColumn_tags"));
+        QVERIFY(h.item("headerColumn_pages"));
+        QVERIFY(h.item("headerColumn_prop:status"));
+        QCOMPARE(h.config->listColumns(), columns);
+
+        ConfigManager reloaded(h.config->configPath());
+        QCOMPARE(reloaded.listColumns(), columns);
+        QCOMPARE(reloaded.listColumnWidths().value("rating").toInt(), 88);
+        QCOMPARE(reloaded.listColumnWidths().value("tags").toInt(), 190);
+        QCOMPARE(reloaded.listColumnWidths().value("pages").toInt(), 66);
+        QCOMPARE(reloaded.listColumnWidths().value("prop:status").toInt(), 175);
+        QCOMPARE(h.config->shortcutMap().value("toggle_inspector").toString(), QStringLiteral("Ctrl+I"));
+        QCOMPARE(h.config->shortcutMap().value("inspector_dock").toString(), QStringLiteral("Ctrl+Shift+I"));
+
+        QTest::mouseClick(&h.view, Qt::RightButton, {}, h.center(h.item("headerColumn_prop:status")));
+        QQuickItem *propertyColumn = h.item("columnMenuItem_prop:status");
+        QVERIFY(propertyColumn);
+        QTRY_VERIFY(propertyColumn->isVisible());
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, h.center(propertyColumn));
+        QCOMPARE(h.config->listColumns(), QStringList({"name", "rating", "tags", "pages"}));
+    }
+
     void testPdfRowsUseThePdfPreviewProvider()
     {
         Harness h;

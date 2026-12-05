@@ -14,6 +14,7 @@
 #include "models/filesystemmodel.h"
 #include "services/xdgtrash.h"
 #include "services/gitstatusservice.h"
+#include "services/knowledgeservice.h"
 #include "testdir.h"
 
 class TestFileSystemModel : public QObject
@@ -21,7 +22,105 @@ class TestFileSystemModel : public QObject
     Q_OBJECT
 
 private slots:
-    // Folder item counts for the detailed view are computed on a worker.
+    // Knowledge rows are fetched only after a view reads a knowledge role.
+    void testKnowledgeCacheIsAsyncDemandDrivenAndRejectsStaleBatches()
+    {
+        TestDir dir;
+        const QString firstPath = dir.createFile("a.txt", "first");
+        dir.createFile("b.txt", "unread");
+        QTemporaryDir databaseDir;
+        KnowledgeService service(databaseDir.filePath(QStringLiteral("knowledge.sqlite")));
+        QTRY_VERIFY(service.ready());
+
+        QSignalSpy setupFinished(&service, &KnowledgeService::operationFinished);
+        const int ratingId = service.setRating(firstPath, 4);
+        const int tagId = service.addTag(firstPath, QStringLiteral("Review"));
+        const int pageId = service.savePage(firstPath, QStringLiteral("# Page"));
+        QTRY_COMPARE(setupFinished.count(), 3);
+        QCOMPARE(setupFinished.at(0).at(0).toInt(), ratingId);
+        QCOMPARE(setupFinished.at(1).at(0).toInt(), tagId);
+        QCOMPARE(setupFinished.at(2).at(0).toInt(), pageId);
+        QVERIFY(setupFinished.at(0).at(1).toBool());
+        QVERIFY(setupFinished.at(1).at(1).toBool());
+        QVERIFY(setupFinished.at(2).at(1).toBool());
+
+        QSignalSpy started(&service, &KnowledgeService::operationStarted);
+        QSignalSpy batches(&service, &KnowledgeService::knowledgeBatchReady);
+        QVERIFY(started.isValid());
+        QVERIFY(batches.isValid());
+        FileSystemModel model;
+        model.setSynchronousReload(true);
+        model.setKnowledgeService(&service);
+        model.setRootPath(dir.path());
+        QCOMPARE(model.rowCount(), 2);
+        QSignalSpy changed(&model, &QAbstractItemModel::dataChanged);
+
+        const QModelIndex first = model.index(0, 0);
+        QCOMPARE(model.data(first, FileSystemModel::RatingRole).toInt(), 0);
+        QCOMPARE(started.count(), 0); // data() only schedules the async service request
+        QTRY_COMPARE(batches.count(), 1);
+        QCOMPARE(started.count(), 1);
+        const int requestId = started.first().at(0).toInt();
+        QCOMPARE(batches.first().at(0).toInt(), requestId);
+        const QVariantList rows = batches.first().at(1).toList();
+        QCOMPARE(rows.size(), 1); // b.txt was never read for a knowledge role
+        QCOMPARE(rows.first().toMap().value(QStringLiteral("path")).toString(), firstPath);
+        QTRY_COMPARE(changed.count(), 1);
+        QCOMPARE(changed.first().at(0).value<QModelIndex>().row(), 0);
+        QCOMPARE(changed.first().at(1).value<QModelIndex>().row(), 0);
+
+        const QVariantMap summary = model.data(first, FileSystemModel::KnowledgeSummaryRole).toMap();
+        QVERIFY(summary.value(QStringLiteral("known")).toBool());
+        QCOMPARE(model.data(first, FileSystemModel::RatingRole).toInt(), 4);
+        QCOMPARE(model.data(first, FileSystemModel::TagsRole).toStringList(), QStringList({"Review"}));
+        QCOMPARE(model.data(first, FileSystemModel::PageCountRole).toInt(), 1);
+        QVERIFY(model.roleNames().contains(FileSystemModel::KnowledgeSummaryRole));
+        QVERIFY(model.roleNames().contains(FileSystemModel::RatingRole));
+        QVERIFY(model.roleNames().contains(FileSystemModel::TagsRole));
+        QVERIFY(model.roleNames().contains(FileSystemModel::PageCountRole));
+
+        QVariantMap stale = summary;
+        stale.insert(QStringLiteral("rating"), 99);
+        emit service.knowledgeBatchReady(requestId + 1, {stale});
+        QCOMPARE(model.data(first, FileSystemModel::RatingRole).toInt(), 4);
+        QCOMPARE(changed.count(), 1);
+
+        model.refreshKnowledgeForVisibleRows();
+        QTRY_COMPARE(batches.count(), 2);
+        QCOMPARE(batches.last().at(1).toList().size(), 1);
+        QCOMPARE(batches.last().at(1).toList().first().toMap()
+                     .value(QStringLiteral("path")).toString(), firstPath);
+    }
+
+    void testRatingColumnSortUsesCachedKnowledge()
+    {
+        TestDir dir;
+        const QString lowPath = dir.createFile("a-low.txt", "low");
+        const QString highPath = dir.createFile("z-high.txt", "high");
+        QTemporaryDir databaseDir;
+        KnowledgeService service(databaseDir.filePath(QStringLiteral("knowledge.sqlite")));
+        QTRY_VERIFY(service.ready());
+        QSignalSpy finished(&service, &KnowledgeService::operationFinished);
+        service.setRating(lowPath, 1);
+        service.setRating(highPath, 5);
+        QTRY_COMPARE(finished.count(), 2);
+        QVERIFY(finished.at(0).at(1).toBool());
+        QVERIFY(finished.at(1).at(1).toBool());
+
+        FileSystemModel model;
+        model.setSynchronousReload(true);
+        model.setKnowledgeService(&service);
+        model.setRootPath(dir.path());
+        model.sortByColumn(QStringLiteral("rating"), true);
+        QTRY_COMPARE(model.data(model.index(0), FileSystemModel::RatingRole).toInt(), 1);
+        QTRY_COMPARE(model.fileName(0), QStringLiteral("a-low.txt"));
+        QCOMPARE(model.fileName(1), QStringLiteral("z-high.txt"));
+
+        model.sortByColumn(QStringLiteral("rating"), false);
+        QTRY_COMPARE(model.fileName(0), QStringLiteral("z-high.txt"));
+        QCOMPARE(model.data(model.index(0), FileSystemModel::RatingRole).toInt(), 5);
+    }
+
     void testFolderItemCountsArriveAsynchronously()
     {
         QTemporaryDir dir;
@@ -91,7 +190,12 @@ private slots:
         const QByteArray oldPath = qgetenv("PATH");
         qputenv("PATH", bin.path().toUtf8() + ':' + oldPath);
 
+        QTemporaryDir knowledgeDir;
+        KnowledgeService knowledge(knowledgeDir.filePath(QStringLiteral("knowledge.sqlite")));
+        QTRY_VERIFY(knowledge.ready());
+        QSignalSpy knowledgeRequests(&knowledge, &KnowledgeService::operationStarted);
         FileSystemModel model;
+        model.setKnowledgeService(&knowledge);
         model.setRootPath(QStringLiteral("network:///"));
         QTRY_COMPARE_WITH_TIMEOUT(model.rowCount(), 2, 5000);
         qputenv("PATH", oldPath);
@@ -103,6 +207,15 @@ private slots:
         const QModelIndex file = model.index(1);
         QCOMPARE(model.data(file, FileSystemModel::FilePathRole).toString(), QStringLiteral("/tmp/a.txt"));
         QVERIFY(!model.data(file, FileSystemModel::IsDirRole).toBool());
+        const QVariantMap readOnly = model.data(file, FileSystemModel::KnowledgeSummaryRole).toMap();
+        QVERIFY(!readOnly.value(QStringLiteral("known")).toBool());
+        QVERIFY(readOnly.value(QStringLiteral("readOnly")).toBool());
+        const QVariantMap remoteSummary = model.data(nas, FileSystemModel::KnowledgeSummaryRole).toMap();
+        QVERIFY(!remoteSummary.value(QStringLiteral("known")).toBool());
+        QVERIFY(remoteSummary.value(QStringLiteral("readOnly")).toBool());
+        model.data(nas, FileSystemModel::RatingRole);
+        QCoreApplication::processEvents();
+        QCOMPARE(knowledgeRequests.count(), 0);
     }
 
     void initTestCase()
@@ -1236,7 +1349,7 @@ private slots:
         model.setSynchronousReload(true);
         auto roles = model.roleNames();
 
-        QCOMPARE(roles.count(), 23);
+        QCOMPARE(roles.count(), 27);
         QCOMPARE(roles[FileSystemModel::HasPdfPreviewRole],    QByteArray("hasPdfPreview"));
         QCOMPARE(roles[FileSystemModel::FileNameRole],         QByteArray("fileName"));
         QCOMPARE(roles[FileSystemModel::FilePathRole],         QByteArray("filePath"));

@@ -6,6 +6,7 @@
 #include <sys/stat.h>
 #include "services/cloudmounts.h"
 #include "services/gitstatusservice.h"
+#include "services/knowledgeservice.h"
 #include "services/xdgtrash.h"
 #include <QFile>
 #include <QLocale>
@@ -13,6 +14,7 @@
 #include <QDebug>
 #include <QFuture>
 #include <QMimeDatabase>
+#include <QMetaObject>
 #include <QMutex>
 #include <QStorageInfo>
 #include <QProcess>
@@ -704,6 +706,10 @@ FileSystemModel::FileSystemModel(QObject *parent)
     m_refreshDebounce.setSingleShot(true);
     m_refreshDebounce.setInterval(150);
     connect(&m_refreshDebounce, &QTimer::timeout, this, &FileSystemModel::refresh);
+    m_knowledgeDebounce.setSingleShot(true);
+    m_knowledgeDebounce.setInterval(0);
+    connect(&m_knowledgeDebounce, &QTimer::timeout,
+            this, &FileSystemModel::dispatchKnowledgeRequest);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this]() {
         if (!m_rootPath.isEmpty())
             emit watchedDirectoryChanged(m_rootPath);
@@ -731,6 +737,268 @@ void FileSystemModel::setGitStatusService(GitStatusService *service)
     }
 }
 
+void FileSystemModel::setKnowledgeService(KnowledgeService *service)
+{
+    if (m_knowledgeService == service)
+        return;
+    if (m_knowledgeService)
+        disconnect(m_knowledgeService, nullptr, this, nullptr);
+
+    m_knowledgeService = service;
+    m_knowledgeCache.clear();
+    m_knowledgePathKeys.clear();
+    m_knowledgePendingPaths.clear();
+    m_knowledgeLatestPaths.clear();
+    m_knowledgeRecentPaths.clear();
+    m_knowledgeLatestRequestId = -1;
+    m_knowledgeDebounce.stop();
+
+    if (!m_knowledgeService)
+        return;
+    connect(m_knowledgeService, SIGNAL(knowledgeBatchReady(int,QVariantList)),
+            this, SLOT(handleKnowledgeBatchReady(int,QVariantList)));
+    connect(m_knowledgeService, SIGNAL(fileKnowledgeChanged(QString)),
+            this, SLOT(handleKnowledgeChanged(QString)));
+}
+
+bool FileSystemModel::isLocalKnowledgePath(const QString &path)
+{
+    if (!path.startsWith(QLatin1Char('/')))
+        return false;
+    const QUrl url(path, QUrl::TolerantMode);
+    return url.scheme().isEmpty() && url.host().isEmpty();
+}
+
+QString FileSystemModel::knowledgeCacheKey(const QString &path)
+{
+    if (!isLocalKnowledgePath(path))
+        return {};
+    return QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+}
+
+QVariantMap FileSystemModel::knowledgeForPath(const QString &path, bool allowRequest) const
+{
+    const QString key = knowledgeCacheKey(path);
+    if (key.isEmpty())
+        return {{QStringLiteral("known"), false}, {QStringLiteral("readOnly"), true}};
+
+    auto *self = const_cast<FileSystemModel *>(this);
+    if (allowRequest)
+        self->queueKnowledgePath(path);
+
+    const auto cached = m_knowledgeCache.constFind(key);
+    if (cached != m_knowledgeCache.constEnd())
+        return cached.value();
+    return {{QStringLiteral("known"), false}, {QStringLiteral("readOnly"), false}};
+}
+
+void FileSystemModel::queueKnowledgePath(const QString &path)
+{
+    if (!m_knowledgeService)
+        return;
+    const QString key = knowledgeCacheKey(path);
+    if (key.isEmpty())
+        return;
+    m_knowledgeRecentPaths.removeAll(key);
+    m_knowledgeRecentPaths.append(key);
+    constexpr int kMaxRememberedVisibleRows = 256;
+    while (m_knowledgeRecentPaths.size() > kMaxRememberedVisibleRows)
+        m_knowledgeRecentPaths.removeFirst();
+
+    if (m_knowledgeCache.contains(key) || m_knowledgePendingPaths.contains(key)
+        || m_knowledgeLatestPaths.contains(key)) {
+        return;
+    }
+
+    m_knowledgePendingPaths.insert(key, path);
+    m_knowledgeDebounce.start();
+}
+
+void FileSystemModel::dispatchKnowledgeRequest()
+{
+    if (!m_knowledgeService)
+        return;
+
+    QStringList keys = m_knowledgeLatestPaths;
+    QStringList pendingKeys = m_knowledgePendingPaths.keys();
+    pendingKeys.sort();
+    for (const QString &key : pendingKeys) {
+        if (!keys.contains(key))
+            keys.append(key);
+    }
+
+    constexpr int kMaxKnowledgeBatch = 256;
+    if (keys.size() > kMaxKnowledgeBatch)
+        keys = keys.mid(0, kMaxKnowledgeBatch);
+    if (keys.isEmpty())
+        return;
+
+    QStringList paths;
+    paths.reserve(keys.size());
+    for (const QString &key : std::as_const(keys)) {
+        QString path = m_knowledgePendingPaths.take(key);
+        if (path.isEmpty())
+            path = key;
+        paths.append(path);
+    }
+
+    int requestId = -1;
+    const bool invoked = QMetaObject::invokeMethod(
+        m_knowledgeService, "requestKnowledge", Qt::DirectConnection,
+        Q_RETURN_ARG(int, requestId), Q_ARG(QStringList, paths));
+    if (!invoked || requestId <= 0) {
+        for (qsizetype i = 0; i < keys.size(); ++i)
+            m_knowledgePendingPaths.insert(keys.at(i), paths.at(i));
+        return;
+    }
+    m_knowledgeLatestRequestId = requestId;
+    m_knowledgeLatestPaths = keys;
+}
+
+void FileSystemModel::refreshKnowledgeForVisibleRows()
+{
+    if (!m_knowledgeService || isTrashRoot() || isRemoteRoot())
+        return;
+
+    constexpr int kMaxKnowledgeBatch = 256;
+    const qsizetype start = qMax<qsizetype>(0, m_knowledgeRecentPaths.size() - kMaxKnowledgeBatch);
+    QHash<QString, QString> currentPaths;
+    currentPaths.reserve(m_entries.size());
+    for (const Entry &entry : std::as_const(m_entries))
+        currentPaths.insert(knowledgeCacheKey(entryPath(entry)), entryPath(entry));
+    for (qsizetype i = start; i < m_knowledgeRecentPaths.size(); ++i) {
+        const QString &key = m_knowledgeRecentPaths.at(i);
+        const auto current = currentPaths.constFind(key);
+        if (current == currentPaths.constEnd())
+            continue;
+        m_knowledgeCache.remove(key);
+        m_knowledgePendingPaths.insert(key, current.value());
+    }
+    if (!m_knowledgePendingPaths.isEmpty())
+        m_knowledgeDebounce.start();
+}
+
+void FileSystemModel::requestAllKnowledgeForSort()
+{
+    for (const Entry &entry : std::as_const(m_entries))
+        queueKnowledgePath(entryPath(entry));
+}
+
+void FileSystemModel::sortEntriesByRating(QList<Entry> *entries) const
+{
+    if (!entries)
+        return;
+    QCollator collator = nameCollator();
+    QHash<QString, int> ratings;
+    ratings.reserve(entries->size());
+    for (const Entry &entry : std::as_const(*entries)) {
+        ratings.insert(entry.name,
+                       m_knowledgeCache.value(knowledgeCacheKey(entryPath(entry)))
+                           .value(QStringLiteral("rating"), 0).toInt());
+    }
+    std::stable_sort(entries->begin(), entries->end(), [this, &collator, &ratings](const Entry &left,
+                                                                                     const Entry &right) {
+        if (left.isDir != right.isDir)
+            return left.isDir;
+        if (m_hiddenLast) {
+            const bool leftHidden = left.name.startsWith(QLatin1Char('.'));
+            const bool rightHidden = right.name.startsWith(QLatin1Char('.'));
+            if (leftHidden != rightHidden)
+                return !leftHidden;
+        }
+        const int leftRating = ratings.value(left.name);
+        const int rightRating = ratings.value(right.name);
+        if (leftRating != rightRating)
+            return m_sortAscending ? leftRating < rightRating : leftRating > rightRating;
+        const int byName = collator.compare(left.name, right.name);
+        return m_sortAscending ? byName < 0 : byName > 0;
+    });
+}
+
+void FileSystemModel::sortCurrentRowsByRating()
+{
+    if (m_sortColumn != QStringLiteral("rating") || m_entries.size() < 2)
+        return;
+    beginResetModel();
+    sortEntriesByRating(&m_entries);
+    endResetModel();
+}
+
+void FileSystemModel::handleKnowledgeBatchReady(int requestId, const QVariantList &rows)
+{
+    if (requestId != m_knowledgeLatestRequestId)
+        return;
+
+    const QStringList requestPaths = m_knowledgeLatestPaths;
+    m_knowledgeLatestPaths.clear();
+    m_knowledgeLatestRequestId = -1;
+    QStringList updatedKeys;
+    for (qsizetype i = 0; i < requestPaths.size(); ++i) {
+        const QString &key = requestPaths.at(i);
+        QVariantMap summary = i < rows.size() ? rows.at(i).toMap() : QVariantMap();
+        if (summary.isEmpty())
+            summary = {{QStringLiteral("known"), false},
+                       {QStringLiteral("path"), key},
+                       {QStringLiteral("pathKey"), key},
+                       {QStringLiteral("rating"), 0},
+                       {QStringLiteral("tags"), QVariantList()},
+                       {QStringLiteral("tag_names"), QStringList()},
+                       {QStringLiteral("values"), QVariantMap()},
+                       {QStringLiteral("pageCount"), 0}};
+        m_knowledgePathKeys.insert(key, summary.value(QStringLiteral("pathKey")).toString());
+        m_knowledgeCache.insert(key, summary);
+        updatedKeys.append(key);
+    }
+
+    for (const QString &key : std::as_const(updatedKeys)) {
+        for (int row = 0; row < m_entries.size(); ++row) {
+            if (knowledgeCacheKey(entryPath(m_entries.at(row))) != key)
+                continue;
+            emit dataChanged(index(row), index(row),
+                             {KnowledgeSummaryRole, RatingRole, TagsRole, PageCountRole});
+        }
+    }
+    sortCurrentRowsByRating();
+
+    if (!m_knowledgePendingPaths.isEmpty())
+        m_knowledgeDebounce.start();
+}
+
+void FileSystemModel::handleKnowledgeChanged(const QString &pathKey)
+{
+    QStringList changedKeys;
+    for (auto it = m_knowledgePathKeys.cbegin(); it != m_knowledgePathKeys.cend(); ++it) {
+        if (it.value() == pathKey)
+            changedKeys.append(it.key());
+    }
+    if (changedKeys.isEmpty())
+        return;
+
+    for (const QString &key : std::as_const(changedKeys)) {
+        m_knowledgeCache.remove(key);
+        for (int row = 0; row < m_entries.size(); ++row) {
+            const QString path = entryPath(m_entries.at(row));
+            if (knowledgeCacheKey(path) != key)
+                continue;
+            emit dataChanged(index(row), index(row),
+                             {KnowledgeSummaryRole, RatingRole, TagsRole, PageCountRole});
+            m_knowledgePendingPaths.insert(key, path);
+        }
+    }
+
+    if (m_knowledgeLatestRequestId > 0) {
+        for (const QString &key : std::as_const(m_knowledgeLatestPaths)) {
+            if (m_knowledgePendingPaths.contains(key))
+                continue;
+            m_knowledgePendingPaths.insert(key, key);
+        }
+        m_knowledgeLatestRequestId = -1;
+        m_knowledgeLatestPaths.clear();
+    }
+    if (!m_knowledgePendingPaths.isEmpty())
+        m_knowledgeDebounce.start();
+}
+
 int FileSystemModel::rowCount(const QModelIndex &parent) const
 {
     if (parent.isValid())
@@ -751,6 +1019,14 @@ QVariant FileSystemModel::data(const QModelIndex &index, int role) const
         const QVariantMap &entry = m_trashEntries.at(index.row());
 
         switch (role) {
+        case KnowledgeSummaryRole:
+            return QVariantMap{{QStringLiteral("known"), false}, {QStringLiteral("readOnly"), true}};
+        case RatingRole:
+            return 0;
+        case TagsRole:
+            return QStringList();
+        case PageCountRole:
+            return 0;
         case FileNameRole:
             return entry.value("fileName");
         case FilePathRole:
@@ -801,6 +1077,14 @@ QVariant FileSystemModel::data(const QModelIndex &index, int role) const
         const QVariantMap &entry = m_remoteEntries.at(index.row());
 
         switch (role) {
+        case KnowledgeSummaryRole:
+            return QVariantMap{{QStringLiteral("known"), false}, {QStringLiteral("readOnly"), true}};
+        case RatingRole:
+            return 0;
+        case TagsRole:
+            return QStringList();
+        case PageCountRole:
+            return 0;
         case FileNameRole:
             return entry.value(QStringLiteral("fileName"));
         case FilePathRole:
@@ -841,6 +1125,14 @@ QVariant FileSystemModel::data(const QModelIndex &index, int role) const
     const Entry &entry = m_entries.at(index.row());
 
     switch (role) {
+    case KnowledgeSummaryRole:
+        return knowledgeForPath(entryPath(entry), true);
+    case RatingRole:
+        return knowledgeForPath(entryPath(entry), true).value(QStringLiteral("rating"), 0).toInt();
+    case TagsRole:
+        return knowledgeForPath(entryPath(entry), true).value(QStringLiteral("tag_names"), QStringList()).toStringList();
+    case PageCountRole:
+        return knowledgeForPath(entryPath(entry), true).value(QStringLiteral("pageCount"), 0).toInt();
     // Path / filename / size / dir / symlink / modified are kept on the row
     // from the scan, so they don't need the lazy populate path.
     case FileNameRole:
@@ -953,6 +1245,10 @@ QHash<int, QByteArray> FileSystemModel::roleNames() const
         {FileExtensionRole,    "fileExtension"},
         {MimeTypeRole,         "mimeType"},
         {SymlinkTargetRole,    "symlinkTarget"},
+        {KnowledgeSummaryRole, "knowledge"},
+        {RatingRole,           "rating"},
+        {TagsRole,             "tags"},
+        {PageCountRole,        "pageCount"},
     };
 }
 
@@ -1030,6 +1326,13 @@ void FileSystemModel::setRootPath(const QString &path)
         m_watcher.removePath(m_rootPath);
 
     m_rootPath = normalizedPath;
+    m_knowledgeDebounce.stop();
+    m_knowledgeCache.clear();
+    m_knowledgePathKeys.clear();
+    m_knowledgePendingPaths.clear();
+    m_knowledgeLatestPaths.clear();
+    m_knowledgeRecentPaths.clear();
+    m_knowledgeLatestRequestId = -1;
     m_entryPrefix = QDir(m_rootPath).absolutePath();
     if (!m_entryPrefix.endsWith(QLatin1Char('/')))
         m_entryPrefix += QLatin1Char('/');
@@ -1072,7 +1375,9 @@ void FileSystemModel::sortByColumn(const QString &column, bool ascending)
     m_sortAscending = ascending;
 
     QDir::SortFlags flags = QDir::DirsFirst | QDir::IgnoreCase;
-    if (column == "name")
+    if (column == "rating")
+        flags |= QDir::Name;
+    else if (column == "name")
         flags |= QDir::Name;
     else if (column == "size")
         flags |= QDir::Size;
@@ -1417,10 +1722,12 @@ void FileSystemModel::applyLocalReload(LocalReloadResult result, bool tryDiff)
 
     setLoadError(result.error);
 
-    if (tryDiff && applyLocalDiff(result.entries)) {
+    if (tryDiff && m_sortColumn != QStringLiteral("rating") && applyLocalDiff(result.entries)) {
         setIsLoading(false);
         return;
     }
+    if (m_sortColumn == QStringLiteral("rating"))
+        sortEntriesByRating(&result.entries);
 
     beginResetModel();
     m_entries = std::move(result.entries);
@@ -1429,6 +1736,8 @@ void FileSystemModel::applyLocalReload(LocalReloadResult result, bool tryDiff)
     endResetModel();
     emit countsChanged();
     setIsLoading(false);
+    if (m_sortColumn == QStringLiteral("rating"))
+        requestAllKnowledgeForSort();
 }
 
 void FileSystemModel::reloadRemote()

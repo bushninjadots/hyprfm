@@ -29,10 +29,15 @@ FocusScope {
         Qt.callLater(refreshFolderItemCounts)
     }
     onVisibleChanged: {
-        if (visible)
+        if (visible) {
             Qt.callLater(refreshFolderItemCounts)
-        else
+            Qt.callLater(function() {
+                if (root.viewModel && root.viewModel.refreshKnowledgeForVisibleRows)
+                    root.viewModel.refreshKnowledgeForVisibleRows()
+            })
+        } else {
             folderItemCounts = ({})
+        }
     }
 
     // Model bound by FileViewContainer
@@ -407,12 +412,24 @@ FocusScope {
         extension:   { label: "Ext",         role: "fileExtension",    align: Text.AlignLeft,  sortable: false },
         mime:        { label: "MIME type",   role: "mimeType",         align: Text.AlignLeft,  sortable: false },
         git:         { label: "Git",         role: "gitStatus",        align: Text.AlignLeft,  sortable: false },
-        symlink:     { label: "Link target", role: "symlinkTarget",    align: Text.AlignLeft,  sortable: false }
+        symlink:     { label: "Link target", role: "symlinkTarget",    align: Text.AlignLeft,  sortable: false },
+        rating:      { label: "Rating",      role: "rating",           align: Text.AlignRight, sortable: true },
+        tags:        { label: "Tags",         role: "tags",             align: Text.AlignLeft,  sortable: false },
+        pages:       { label: "Pages",        role: "pageCount",        align: Text.AlignRight, sortable: false }
     })
     // Display order and widths, mirrored from config so both panes stay in sync
     // and drags can update them live before saving on release.
     property var columns: config.listColumns
     property var columnWidths: config.listColumnWidths
+    readonly property var availableColumnKeys: {
+        var keys = Object.keys(columnCatalog)
+        for (var i = 0; i < columns.length; ++i) {
+            var key = columns[i]
+            if (key.indexOf("prop:") === 0 && keys.indexOf(key) < 0)
+                keys.push(key)
+        }
+        return keys
+    }
     readonly property int minColumnWidth: 40
     readonly property int fixedColumnsWidth: {
         var total = 0
@@ -461,11 +478,19 @@ FocusScope {
         }
     }
 
+    function columnSpec(key) {
+        if (columnCatalog[key])
+            return columnCatalog[key]
+        if (key.indexOf("prop:") === 0) {
+            return { label: key.substring(5), role: "knowledge", align: Text.AlignLeft, sortable: false }
+        }
+        return columnCatalog.name
+    }
     function columnWidth(key) {
         if (key === "name")
             return colName
         var w = columnWidths[key]
-        return w === undefined ? 80 : w
+        return w === undefined ? (key.indexOf("prop:") === 0 ? 160 : 80) : w
     }
     function setColumnWidth(key, width) {
         var w = Object.assign({}, columnWidths)
@@ -506,7 +531,16 @@ FocusScope {
                 return cnt + (cnt === 1 ? " item" : " items")
             return "\u2014"
         }
-        var value = row.model[columnCatalog[key].role]
+        if (key.indexOf("prop:") === 0) {
+            var summary = row.model.knowledge
+            if (!summary)
+                return ""
+            var customValue = summary[key.substring(5)]
+            return customValue === undefined || customValue === null ? "" : String(customValue)
+        }
+        var value = row.model[columnSpec(key).role]
+        if (key === "tags" && value)
+            return value.join(", ")
         return value === undefined || value === null ? "" : String(value)
     }
 
@@ -601,7 +635,7 @@ FocusScope {
                 spacing: 2
 
                 Repeater {
-                    model: Object.keys(root.columnCatalog).filter(function(k) { return k !== "name" })
+                    model: root.availableColumnKeys.filter(function(k) { return k !== "name" })
                     delegate: Rectangle {
                         required property string modelData
                         readonly property bool shown: root.columns.indexOf(modelData) >= 0
@@ -629,7 +663,7 @@ FocusScope {
                             }
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: root.columnCatalog[modelData].label
+                                text: root.columnSpec(modelData).label
                                 font.pointSize: Theme.fontNormal
                                 color: Theme.text
                             }
@@ -707,7 +741,7 @@ FocusScope {
                         id: hdrItem
                         required property int index
                         required property string key
-                        readonly property var spec: root.columnCatalog[key]
+                        readonly property var spec: root.columnSpec(key)
                         readonly property bool fills: key === "name"   // takes the remaining width, no grip
                         objectName: "headerColumn_" + key
                         width: root.columnWidth(key)
@@ -1205,7 +1239,7 @@ FocusScope {
                         color: Theme.subtext
                         font.pointSize: Theme.fontSmall
                         elide: Text.ElideRight
-                        horizontalAlignment: root.columnCatalog[key].align
+                        horizontalAlignment: root.columnSpec(key).align
                         rightPadding: 8
                         leftPadding: 4
                     }

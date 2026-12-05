@@ -1120,18 +1120,22 @@ int main(int argc, char *argv[])
             ? activeTab->secondaryCurrentPath() : initialPrimaryPath;
 
         auto *fsModel = new FileSystemModel(w);
+        fsModel->setKnowledgeService(knowledge);
         fsModel->setShowHidden(config->showHidden());
         fsModel->setHiddenLast(config->hiddenLast());
         fsModel->setRootPath(initialPrimaryPath);
         auto *splitFsModel = new FileSystemModel(w);
+        splitFsModel->setKnowledgeService(knowledge);
         splitFsModel->setShowHidden(config->showHidden());
         splitFsModel->setHiddenLast(config->hiddenLast());
         if (activeTab && activeTab->splitViewEnabled())
             splitFsModel->setRootPath(initialSecondaryPath);
         auto *millerParentModel = new FileSystemModel(w);
+        millerParentModel->setKnowledgeService(knowledge);
         millerParentModel->setShowHidden(config->showHidden());
         millerParentModel->setHiddenLast(config->hiddenLast());
         auto *millerPreviewModel = new FileSystemModel(w);
+        millerPreviewModel->setKnowledgeService(knowledge);
         millerPreviewModel->setShowHidden(config->showHidden());
         millerPreviewModel->setHiddenLast(config->hiddenLast());
         mark("fsModels populated");
