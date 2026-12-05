@@ -261,6 +261,9 @@ jobs:
           QT_PLUGIN_DIR=$(qmake6 -query QT_INSTALL_PLUGINS 2>/dev/null || qmake -query QT_INSTALL_PLUGINS)
           QT_LIB_DIR=$(qmake6 -query QT_INSTALL_LIBS 2>/dev/null || qmake -query QT_INSTALL_LIBS)
           export LD_LIBRARY_PATH="$QT_LIB_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          # Qt6::Sql is linked: deploy QSQLITE only (packaging/README.md)
+          QMAKE="$(packaging/qt-sqlite-only.sh "$(command -v qmake6 || command -v qmake)" "$RUNNER_TEMP/qt-sqlite-only")"
+          export QMAKE
 
           install -m755 dist/AppRun AppDir/AppRun
           ./linuxdeploy-x86_64.AppImage \
@@ -298,6 +301,7 @@ jobs:
           # host libraries (glib, dbus, xkbcommon, ...) back. appimagetool is
           # the one inside the checksummed linuxdeploy.
           scripts/prune-appdir.sh AppDir
+          packaging/check-sqldrivers.sh AppDir
           ./linuxdeploy-x86_64.AppImage --appimage-extract >/dev/null
           # Update information lets AppImageUpdate (and Gear Lever etc.) fetch
           # only the changed blocks of the newest release. appimagetool also
