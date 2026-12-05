@@ -136,6 +136,7 @@ list(APPEND hyprfm_qml_module_args
         qml/knowledge/KnowledgeBoardView.qml
         qml/knowledge/KnowledgeCalendarView.qml
         qml/knowledge/KnowledgeGalleryView.qml
+        qml/knowledge/KnowledgeListView.qml
         qml/components/CsvTable.qml
         qml/components/Toast.qml
         qml/components/RubberBand.qml

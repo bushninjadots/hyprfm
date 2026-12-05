@@ -3532,6 +3532,7 @@ ApplicationWindow {
     // tab already has that mode (then viewModeChanged never fires).
     function setFileViewMode(mode) {
         const m = root.knowledgeQueryModel
+        root.knowledgeViewActive = false
         if (m && m.viewType !== "list")
             m.viewType = "list"
         if (tabModel.activeTab)
@@ -3609,6 +3610,42 @@ ApplicationWindow {
                 else if (valueType === "date" && typeof pane.createDateProperty === "function")
                     pane.createDateProperty(key)
             })
+        }
+    }
+
+    // ── Knowledge list (Task 7c, R30): a list-type saved view ──────────────
+    // knowledgeQuery's default viewType is "list", so the list only covers the
+    // file views while this flag is on. The saved-views bar turns it on;
+    // Ctrl+1/2/3 and both toolbars (setFileViewMode) turn it off, and so does
+    // switching to board / calendar / gallery, so their same-key toggle still
+    // lands in the file view.
+    property bool knowledgeViewActive: false
+    function activateKnowledgeListView() {
+        const m = root.knowledgeQueryModel
+        if (!m)
+            return
+        if (m.viewType !== "list")
+            m.viewType = "list"
+        root.knowledgeViewActive = true
+        root.scheduleActivePaneFocus()
+        Qt.callLater(function() {
+            const pane = root.activeFileView()
+            if (pane && pane.knowledgeActive && pane.knowledgeViewItem)
+                pane.knowledgeViewItem.forceActiveFocus()
+        })
+    }
+    function deactivateKnowledgeListView() {
+        if (!root.knowledgeViewActive)
+            return
+        root.knowledgeViewActive = false
+        root.scheduleActivePaneFocus()
+    }
+    Connections {
+        target: root.knowledgeQueryModel
+        ignoreUnknownSignals: true
+        function onViewTypeChanged() {
+            if (root.knowledgeQueryModel.viewType !== "list")
+                root.knowledgeViewActive = false
         }
     }
 
@@ -4604,6 +4641,7 @@ ApplicationWindow {
                                     ? "" : root.paneBaseModel("primary").loadError
                                 viewMode: tabModel.activeTab ? tabModel.activeTab.viewMode : "grid"
                                 currentPath: root.panePath("primary")
+                                knowledgeListActive: root.knowledgeViewActive
 
                                 onInteractionStarted: root.setActivePane("primary")
                                 onFileActivated: (filePath, isDirectory) => root.handlePaneFileActivated("primary", filePath, isDirectory)
@@ -4702,6 +4740,7 @@ ApplicationWindow {
                                         ? "" : root.paneBaseModel("secondary").loadError
                                     viewMode: tabModel.activeTab ? tabModel.activeTab.viewMode : "grid"
                                     currentPath: root.panePath("secondary")
+                                    knowledgeListActive: root.knowledgeViewActive
 
                                     onInteractionStarted: root.setActivePane("secondary")
                                     onFileActivated: (filePath, isDirectory) => root.handlePaneFileActivated("secondary", filePath, isDirectory)

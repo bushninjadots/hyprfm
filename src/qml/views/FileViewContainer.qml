@@ -30,14 +30,19 @@ Item {
     readonly property var detailedViewItem: detailedLoader.item
     readonly property var millerViewItem: millerLoader.item
 
-    // ── Knowledge views (board / calendar / gallery) ───────────────────────
+    // ── Knowledge views (board / calendar / gallery / list) ────────────────
     // Shown in place of the file views while the shared knowledgeQuery model
     // asks for one of them (Ctrl+4/5/6 or a saved view). The file views keep
     // their state underneath and come back when viewType returns to "list".
     readonly property var knowledgeQueryModel: typeof knowledgeQuery !== "undefined" ? knowledgeQuery : null
-    property string knowledgeViewType: knowledgeQueryModel
-        && ["board", "calendar", "gallery"].indexOf(knowledgeQueryModel.viewType) >= 0
-        ? knowledgeQueryModel.viewType : ""
+    // The window's knowledge view is on (a list-type saved view, R30). The
+    // query's default viewType is "list" too, so "list" alone never covers
+    // the file views; it takes this flag as well.
+    property bool knowledgeListActive: false
+    property string knowledgeViewType: !knowledgeQueryModel ? ""
+        : ["board", "calendar", "gallery"].indexOf(knowledgeQueryModel.viewType) >= 0
+        ? knowledgeQueryModel.viewType
+        : root.knowledgeListActive && knowledgeQueryModel.viewType === "list" ? "list" : ""
     readonly property bool knowledgeActive: knowledgeViewType !== ""
     readonly property var knowledgeViewItem: knowledgeLoader.item
     // Writes are refused here, with this reason (remote, trash, file picker).
@@ -245,7 +250,8 @@ Item {
         active: root.knowledgeActive
         sourceComponent: root.knowledgeViewType === "board" ? boardComponent
             : root.knowledgeViewType === "calendar" ? calendarComponent
-            : root.knowledgeViewType === "gallery" ? galleryComponent : null
+            : root.knowledgeViewType === "gallery" ? galleryComponent
+            : root.knowledgeViewType === "list" ? listComponent : null
     }
     Component {
         id: boardComponent
@@ -280,6 +286,17 @@ Item {
             onFileActivated: (path) => root.fileActivated(path, false)
             onPreviewRequested: (path, ordered) => root.knowledgePreviewRequested(path, ordered)
             onCreatePropertyRequested: (key, type) => root.knowledgePropertyRequested(key, type)
+            onActiveFocusChanged: if (activeFocus) root.interactionStarted()
+        }
+    }
+    Component {
+        id: listComponent
+        Knowledge.KnowledgeListView {
+            queryModel: root.knowledgeQueryModel
+            service: typeof knowledge !== "undefined" ? knowledge : null
+            readOnlyReason: root.knowledgeReadOnlyReason
+            onFileActivated: (path) => root.fileActivated(path, false)
+            onPreviewRequested: (path, ordered) => root.knowledgePreviewRequested(path, ordered)
             onActiveFocusChanged: if (activeFocus) root.interactionStarted()
         }
     }

@@ -2191,6 +2191,227 @@ private slots:
         QVERIFY(reason(tmp.path() + "/bundle.tar.gz/inner").contains("archives"));
         QVERIFY(reason("/run/user/1000/gvfs/archive:host=file%253A%252F%252F%252Ftmp%252Fa.zip/x").contains("archives"));
     }
+
+    // ── Task 7c: list-type saved views ────────────────────────────────────
+private:
+    static QVariantMap taggedRow(const QString &path, int tagCount, int rating)
+    {
+        QVariantMap r = fileRow(path);
+        QVariantList tags;
+        for (int i = 0; i < tagCount; ++i)
+            tags << QVariantMap{{"tag_id", QStringLiteral("t%1").arg(i)}, {"name", QStringLiteral("tag%1").arg(i)},
+                                {"color_slot", i}};
+        r["tags"] = tags;
+        r["rating"] = rating;
+        r["mtime"] = 1764000000000.0;
+        return r;
+    }
+    static bool shown(QQuickItem *item) { return item && item->isVisible(); }
+
+private slots:
+    void testKnowledgeListRowsKeysAndSignals()
+    {
+        KView v;
+        QList<QVariantMap> rows;
+        rows << taggedRow("/w/docs/a.txt", 5, 4) << taggedRow("/w/docs/b.txt", 1, 0);
+        for (int i = 0; i < 60; ++i)
+            rows << fileRow(QStringLiteral("/w/more/f%1.txt").arg(i, 2, 10, QLatin1Char('0')));
+        v.query.setRows(rows);
+        QVERIFY(v.load("src/qml/knowledge/KnowledgeListView.qml"));
+        QQuickItem *list = v.h.item("knowledgeList");
+        QVERIFY(list);
+        QTRY_COMPARE(list->property("count").toInt(), 62);
+        QCOMPARE(v.status("knowledgeListStateText"), QString());
+
+        // Fixed row height; chips stop at three plus "+N"; stars; details.
+        QQuickItem *a = nullptr;
+        QTRY_VERIFY((a = v.h.item("knowledgeListRow:/w/docs/a.txt")));
+        QCOMPARE(int(a->height()), v.root->property("rowHeight").toInt());
+        QQuickItem *b = v.h.item("knowledgeListRow:/w/docs/b.txt");
+        QVERIFY(b);
+        QCOMPARE(int(b->height()), int(a->height()));
+        int chips = 0;
+        std::function<void(QQuickItem *)> countChips = [&](QQuickItem *it) {
+            if (it->objectName() == QLatin1String("knowledgeListTag"))
+                ++chips;
+            for (QQuickItem *c : it->childItems())
+                countChips(c);
+        };
+        countChips(a);
+        QCOMPARE(chips, 3);
+        QQuickItem *more = ViewHarness::findItem(a, "knowledgeListMoreTags");
+        QVERIFY(shown(more));
+        QCOMPARE(more->property("text").toString(), QStringLiteral("+2"));
+        QCOMPARE(ViewHarness::findItem(a, "knowledgeListRating")->property("text").toString(), QStringLiteral("★★★★"));
+        QVERIFY(!ViewHarness::findItem(b, "knowledgeListMoreTags")->isVisible());
+        QVERIFY(!ViewHarness::findItem(b, "knowledgeListRating")->isVisible());
+        QVERIFY(ViewHarness::findItem(a, "knowledgeListDetails")->property("text").toString().startsWith("/w/docs"));
+        const QString name = accessibleName(a);
+        QVERIFY2(name.startsWith(QStringLiteral("a.txt, /w/docs")), qPrintable(name));
+        QVERIFY(name.contains(QStringLiteral("rated 4 of 5")));
+        QVERIFY(name.contains(QStringLiteral("tags tag0, tag1, tag2, tag3, tag4")));
+
+        // Keys: Down / Up / End / Home / PageDown / PageUp.
+        v.root->forceActiveFocus();
+        QCOMPARE(list->property("currentIndex").toInt(), 0);
+        QTest::keyClick(&v.h.view, Qt::Key_Down);
+        QCOMPARE(list->property("currentIndex").toInt(), 1);
+        QTest::keyClick(&v.h.view, Qt::Key_Up);
+        QTest::keyClick(&v.h.view, Qt::Key_Up);                             // clamps at the top
+        QCOMPARE(list->property("currentIndex").toInt(), 0);
+        QTest::keyClick(&v.h.view, Qt::Key_End);
+        QCOMPARE(list->property("currentIndex").toInt(), 61);
+        QTest::keyClick(&v.h.view, Qt::Key_Home);
+        QCOMPARE(list->property("currentIndex").toInt(), 0);
+        QTest::keyClick(&v.h.view, Qt::Key_PageDown);
+        const int paged = list->property("currentIndex").toInt();
+        QVERIFY2(paged > 1, qPrintable(QString::number(paged)));
+        QTest::keyClick(&v.h.view, Qt::Key_PageUp);
+        QCOMPARE(list->property("currentIndex").toInt(), 0);
+
+        // Space previews in list order; Return opens.
+        QTest::keyClick(&v.h.view, Qt::Key_Down);
+        QSignalSpy preview(v.root, SIGNAL(previewRequested(QString,QVariant)));
+        QSignalSpy opened(v.root, SIGNAL(fileActivated(QString)));
+        QTest::keyClick(&v.h.view, Qt::Key_Space);
+        QCOMPARE(preview.count(), 1);
+        QCOMPARE(preview.at(0).at(0).toString(), QStringLiteral("/w/docs/b.txt"));
+        QCOMPARE(preview.at(0).at(1).toList().size(), 62);
+        QTest::keyClick(&v.h.view, Qt::Key_Return);
+        QCOMPARE(opened.count(), 1);
+        QCOMPARE(opened.at(0).at(0).toString(), QStringLiteral("/w/docs/b.txt"));
+    }
+
+    void testKnowledgeListPagesThroughTheModel()
+    {
+        KView v;
+        QList<QVariantMap> rows;
+        for (int i = 0; i < 250; ++i)
+            rows << fileRow(QStringLiteral("/w/p%1.txt").arg(i, 3, 10, QLatin1Char('0')));
+        v.query.setRows(rows.mid(0, 200));
+        v.query.rest = rows.mid(200);
+        QVERIFY(v.load("src/qml/knowledge/KnowledgeListView.qml"));
+        QQuickItem *list = v.h.item("knowledgeList");
+        QTRY_COMPARE(list->property("count").toInt(), 200);
+        v.root->forceActiveFocus();
+        QTest::keyClick(&v.h.view, Qt::Key_End);
+        QTRY_COMPARE(list->property("count").toInt(), 250);
+        QVERIFY(v.query.loadMores >= 1);
+    }
+
+    void testKnowledgeListEmptyLoadingAndErrorStates()
+    {
+        KView v;
+        QVERIFY(v.load("src/qml/knowledge/KnowledgeListView.qml"));
+        QTRY_COMPARE(v.status("knowledgeListStateText"),
+                     QStringLiteral("Nothing here yet. Files appear once they have tags, a rating or properties."));
+        QVERIFY(!v.h.item("knowledgeList")->isVisible());
+        v.root->setProperty("readOnlyReason", "knowledge isn't stored for remote locations");
+        QTRY_COMPARE(v.status("knowledgeListStateText"),
+                     QStringLiteral("No knowledge here: knowledge isn't stored for remote locations."));
+        v.query.setProperty("loading", true);
+        QTRY_COMPARE(v.status("knowledgeListStateText"), QStringLiteral("Loading…"));
+        v.query.setProperty("loading", false);
+        v.query.setProperty("error", "database is locked");
+        QTRY_COMPARE(v.status("knowledgeListStateText"), QStringLiteral("[!] Couldn't load the list: database is locked"));
+        v.query.setProperty("error", QString());
+        v.query.setRows({fileRow("/w/a.txt")});
+        QTRY_COMPARE(v.status("knowledgeListStateText"), QString());
+        QTRY_VERIFY(v.h.item("knowledgeList")->isVisible());
+    }
+
+    void testListSavedViewShowsTheListAndCtrl123LeaveIt()
+    {
+        App app;
+        QVERIFY(app.load());
+        app.query.setRows({taggedRow("/w/docs/a.txt", 2, 3), fileRow("/w/docs/b.txt")});
+        QTest::qWait(200);
+        QCOMPARE(app.query.m_viewType, QStringLiteral("list"));
+
+        auto enterList = [&] {
+            QVERIFY(QMetaObject::invokeMethod(app.window, "activateKnowledgeListView"));
+            QVERIFY(app.window->property("knowledgeViewActive").toBool());
+            QCOMPARE(app.query.m_viewType, QStringLiteral("list"));
+            QTRY_VERIFY(shown(app.item("knowledgeListView")));
+            QTRY_VERIFY(shown(app.item("knowledgeListRow:/w/docs/a.txt")));
+            QVERIFY(shown(app.item("knowledgeListRow:/w/docs/b.txt")));
+            QTRY_VERIFY(inside(app.window->activeFocusItem(), app.item("knowledgeListView")));
+            QQuickItem *files = app.activeSubView();
+            QVERIFY(!files || !files->isVisible());
+        };
+        auto inFiles = [&] {
+            QTRY_VERIFY(!app.window->property("knowledgeViewActive").toBool());
+            QTRY_VERIFY(!shown(app.item("knowledgeListView")));
+            QQuickItem *view = app.activeSubView();
+            QTRY_VERIFY(view && view->isVisible());
+            QTRY_VERIFY(inside(app.window->activeFocusItem(), view));
+        };
+
+        enterList();
+        QTest::keyClick(app.window, Qt::Key_3, Qt::ControlModifier);       // another file view
+        inFiles();
+        enterList();
+        QTest::keyClick(app.window, Qt::Key_3, Qt::ControlModifier);       // same mode: no viewModeChanged
+        inFiles();
+        enterList();
+        QTest::keyClick(app.window, Qt::Key_1, Qt::ControlModifier);
+        inFiles();
+        QCOMPARE(app.query.m_viewType, QStringLiteral("list"));
+
+        // Board from the list, then the same key: back to files, not the list.
+        enterList();
+        QTest::keyClick(app.window, Qt::Key_4, Qt::ControlModifier);
+        QTRY_COMPARE(app.query.m_viewType, QStringLiteral("board"));
+        QVERIFY(!app.window->property("knowledgeViewActive").toBool());
+        QTest::keyClick(app.window, Qt::Key_4, Qt::ControlModifier);
+        QTRY_COMPARE(app.query.m_viewType, QStringLiteral("list"));
+        inFiles();
+
+        // The inverse function too.
+        enterList();
+        QVERIFY(QMetaObject::invokeMethod(app.window, "deactivateKnowledgeListView"));
+        inFiles();
+    }
+
+    void testListEnterOpensThroughTheWindow()
+    {
+        App app;
+        QVERIFY(app.load());
+        // An executable: the window's open path asks first instead of launching anything.
+        const QString path = app.home.filePath("run-me.sh");
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("#!/bin/sh\n");
+        f.close();
+        QVERIFY(f.setPermissions(f.permissions() | QFileDevice::ExeOwner));
+        app.query.setRows({fileRow(path)});
+        QTest::qWait(200);
+        QVariant pane;
+        QVERIFY(QMetaObject::invokeMethod(app.window, "activeFileView", Q_RETURN_ARG(QVariant, pane)));
+        QSignalSpy activated(pane.value<QObject *>(), SIGNAL(fileActivated(QString,bool)));
+        QVERIFY(QMetaObject::invokeMethod(app.window, "activateKnowledgeListView"));
+        QTRY_VERIFY(shown(app.item("knowledgeListRow:" + path)));
+        QTRY_VERIFY(inside(app.window->activeFocusItem(), app.item("knowledgeListView")));
+        QTest::keyClick(app.window, Qt::Key_Return);
+        QTRY_COMPARE(activated.count(), 1);
+        QCOMPARE(activated.at(0).at(0).toString(), path);
+        QCOMPARE(activated.at(0).at(1).toBool(), false);
+        QTRY_COMPARE(app.window->property("runCandidatePath").toString(), path);
+    }
+
+    void testListViewTypeAloneKeepsTheFileView()
+    {
+        App app;
+        QVERIFY(app.load());
+        app.query.setRows({fileRow("/w/docs/a.txt")});
+        QTest::qWait(300);
+        QCOMPARE(app.query.m_viewType, QStringLiteral("list"));            // the model's default
+        QVERIFY(!app.window->property("knowledgeViewActive").toBool());
+        QVERIFY(!shown(app.item("knowledgeListView")));
+        QVERIFY(!app.item("knowledgeListRow:/w/docs/a.txt"));
+        QQuickItem *view = app.activeSubView();
+        QTRY_VERIFY(view && view->isVisible());
+    }
 };
 
 QTEST_MAIN(TestKnowledgeViews)
