@@ -259,7 +259,7 @@ Item {
             queryModel: root.knowledgeQueryModel
             service: typeof knowledge !== "undefined" ? knowledge : null
             readOnlyReason: root.knowledgeReadOnlyReason
-            onFileActivated: (path) => root.fileActivated(path, false)
+            onFileActivated: (path, isDir) => root.fileActivated(path, isDir)
             onPreviewRequested: (path, ordered) => root.knowledgePreviewRequested(path, ordered)
             onCreatePropertyRequested: (key, type) => root.knowledgePropertyRequested(key, type)
             onActiveFocusChanged: if (activeFocus) root.interactionStarted()
@@ -271,7 +271,7 @@ Item {
             queryModel: root.knowledgeQueryModel
             service: typeof knowledge !== "undefined" ? knowledge : null
             readOnlyReason: root.knowledgeReadOnlyReason
-            onFileActivated: (path) => root.fileActivated(path, false)
+            onFileActivated: (path, isDir) => root.fileActivated(path, isDir)
             onPreviewRequested: (path, ordered) => root.knowledgePreviewRequested(path, ordered)
             onCreatePropertyRequested: (key, type) => root.knowledgePropertyRequested(key, type)
             onActiveFocusChanged: if (activeFocus) root.interactionStarted()
@@ -283,7 +283,7 @@ Item {
             queryModel: root.knowledgeQueryModel
             service: typeof knowledge !== "undefined" ? knowledge : null
             readOnlyReason: root.knowledgeReadOnlyReason
-            onFileActivated: (path) => root.fileActivated(path, false)
+            onFileActivated: (path, isDir) => root.fileActivated(path, isDir)
             onPreviewRequested: (path, ordered) => root.knowledgePreviewRequested(path, ordered)
             onCreatePropertyRequested: (key, type) => root.knowledgePropertyRequested(key, type)
             onActiveFocusChanged: if (activeFocus) root.interactionStarted()
@@ -295,7 +295,7 @@ Item {
             queryModel: root.knowledgeQueryModel
             service: typeof knowledge !== "undefined" ? knowledge : null
             readOnlyReason: root.knowledgeReadOnlyReason
-            onFileActivated: (path) => root.fileActivated(path, false)
+            onFileActivated: (path, isDir) => root.fileActivated(path, isDir)
             onPreviewRequested: (path, ordered) => root.knowledgePreviewRequested(path, ordered)
             onActiveFocusChanged: if (activeFocus) root.interactionStarted()
         }

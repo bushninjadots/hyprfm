@@ -31,6 +31,9 @@ Rectangle {
     property var savedSnapshot: ({})
 
     signal viewActivated(var view)
+    // A folder-scoped view no longer applies: the window must return to the
+    // normal file view so a stale knowledge list cannot cover the files.
+    signal viewCleared()
     signal validationRequested()
 
     readonly property bool available: {
@@ -59,6 +62,7 @@ Rectangle {
                 queryModel.query = ({})
                 queryModel.refresh()
             }
+            root.viewCleared()
             return
         }
         if (queryModel) {

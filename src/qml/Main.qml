@@ -1124,7 +1124,7 @@ ApplicationWindow {
     }
 
     function updateSelectionStatus() {
-        if (root.knowledgeOverlayActive) {
+        if (root.fileSelectionHidden) {
             cancelSelectedSizeRequest()
             currentSelectedCount = 0
             currentSelectedSize = ""
@@ -1182,7 +1182,7 @@ ApplicationWindow {
     // ── Helper: collect selected file paths from active view ─────────────────
     function getSelectedPaths(pane) {
         var paths = []
-        if (root.knowledgeOverlayActive)
+        if (root.fileSelectionHidden)
             return paths
 
         var targetPane = pane || activePane
@@ -1204,7 +1204,7 @@ ApplicationWindow {
 
     function getSelectedItems(pane) {
         var items = []
-        if (root.knowledgeOverlayActive)
+        if (root.fileSelectionHidden)
             return items
 
         var targetPane = pane || activePane
@@ -1689,7 +1689,14 @@ ApplicationWindow {
                         fsModel.refresh()
                         splitFsModel.refresh()
                     } else {
-                        undoManager.rename(renameTargetPath, name)
+                        // A successful in-app rename moves the knowledge row
+                        // with the file (old path -> new path). External moves
+                        // are not relinked; see docs/knowledge-layer.md.
+                        if (undoManager.rename(renameTargetPath, name)
+                                && root.isLocalPath(renameTargetPath)
+                                && typeof knowledge !== "undefined" && knowledge
+                                && typeof knowledge.relinkFile === "function")
+                            knowledge.relinkFile(renameTargetPath, targetPath)
                     }
                     renameCloseAnim.start()
                 }
@@ -3477,6 +3484,10 @@ ApplicationWindow {
     readonly property var inspector: inspectorLoader.item
 
     function inspectorSelectionPaths() {
+        if (root.knowledgeOverlayActive) {
+            const focused = root.knowledgeFocusedPath()
+            return focused ? [focused] : []
+        }
         var items = root.getSelectedItems(root.activePane)
         if (items.length > 0)
             return items.map(function(item) { return item.path })
@@ -3532,6 +3543,24 @@ ApplicationWindow {
     readonly property bool knowledgeOverlayActive: root.knowledgeViewActive
         || (root.knowledgeQueryModel
             && ["board", "calendar", "gallery"].indexOf(root.knowledgeQueryModel.viewType) >= 0)
+    // Any full-surface overlay that hides the file selection: destructive
+    // shortcuts must not act on a selection the user cannot see (I3).
+    readonly property bool fileSelectionHidden: root.knowledgeOverlayActive
+        || (root.pageEditorOpen && root.pageEditorOverlay)
+        || (root.inspectorOpen && root.inspectorOverlay)
+
+    // The knowledge view covering the active pane (board / calendar / gallery /
+    // list), or null. Its focusedPath is what Ctrl+I and Ctrl+Shift+P target.
+    function activeKnowledgeView() {
+        const pane = root.activeFileView()
+        if (pane && pane.knowledgeActive && pane.knowledgeViewItem)
+            return pane.knowledgeViewItem
+        return null
+    }
+    function knowledgeFocusedPath() {
+        const view = root.activeKnowledgeView()
+        return view && typeof view.focusedPath === "string" ? view.focusedPath : ""
+    }
     property bool knowledgeFolderScoped: false
     readonly property string knowledgeFolder: root.panePath(root.activePane)
 
@@ -3665,6 +3694,43 @@ ApplicationWindow {
         root.knowledgeViewActive = false
         root.scheduleActivePaneFocus()
     }
+    // A saved view was picked in the bar: show exactly what its chip says.
+    // List views need knowledgeViewActive on top of viewType "list" (the
+    // query's default); board / calendar / gallery cover the file views by
+    // viewType alone, so the flag must be off for their same-key toggle.
+    function activateSavedView(view) {
+        const m = root.knowledgeQueryModel
+        if (!view || !m) {
+            if (typeof toast !== "undefined")
+                toast.show(qsTr("That saved view can't be shown: the knowledge store is unavailable."), "error")
+            return
+        }
+        const viewType = view.view_type || "list"
+        m.query = view.query || ({})
+        m.viewType = viewType
+        m.refresh()
+        if (viewType === "list") {
+            root.activateKnowledgeListView()
+            return
+        }
+        root.knowledgeViewActive = false
+        root.clearFileSelectionForKnowledgeView()
+        root.scheduleActivePaneFocus()
+        Qt.callLater(function() {
+            const pane = root.activeFileView()
+            if (pane && pane.knowledgeActive && pane.knowledgeViewItem)
+                pane.knowledgeViewItem.forceActiveFocus()
+        })
+    }
+    // The bar's folder-scoped view stopped applying (the pane moved): back to
+    // the plain file view.
+    function deactivateSavedKnowledgeView() {
+        root.deactivateKnowledgeListView()
+        const m = root.knowledgeQueryModel
+        if (m && m.viewType !== "list")
+            m.viewType = "list"
+        root.scheduleActivePaneFocus()
+    }
     Connections {
         target: root.knowledgeQueryModel
         ignoreUnknownSignals: true
@@ -3688,6 +3754,12 @@ ApplicationWindow {
     readonly property var pageEditor: pageEditorLoader.item
 
     function pageTargetPath() {
+        if (root.knowledgeOverlayActive) {
+            const focused = root.knowledgeFocusedPath()
+            if (focused)
+                return focused
+            return ""
+        }
         var items = root.getSelectedItems(root.activePane)
         if (items.length === 1)
             return items[0].path
@@ -4941,6 +5013,8 @@ ApplicationWindow {
         currentPath: root.panePath(root.activePane)
         currentViewType: typeof knowledgeQuery !== "undefined" && knowledgeQuery
             ? knowledgeQuery.viewType : "list"
+        onViewActivated: (view) => root.activateSavedView(view)
+        onViewCleared: root.deactivateSavedKnowledgeView()
     }
     Binding {
         contentArea.Layout.topMargin: savedViewsBar.visible ? savedViewsBar.implicitHeight : 0
@@ -4962,7 +5036,16 @@ ApplicationWindow {
             savedViewsBar.currentQuery = { version: 1, all: clauses }
             knowledgeQuery.query = savedViewsBar.queryForCurrentScope()
             knowledgeQuery.refresh()
-            savedViews.modified = true
+            if (typeof savedViews !== "undefined" && savedViews)
+                savedViews.modified = true
+            // A filter applied from the file view would otherwise change only
+            // the hidden query model. Show the matching list so the result is
+            // visible, and say so if the list cannot open.
+            if (!root.knowledgeOverlayActive) {
+                root.activateKnowledgeListView()
+                if (!root.knowledgeViewActive)
+                    toast.show(qsTr("Filter applied, but the knowledge list could not open."), "error")
+            }
         }
     }
 

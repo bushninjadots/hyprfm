@@ -95,6 +95,15 @@ Item {
             root.committed(v)
     }
 
+    // Delete (clear) and Space (boolean toggle) belong to the row while it has
+    // focus, not to the window's trash / quick-preview shortcuts.
+    Keys.priority: Keys.BeforeItem
+    Keys.onShortcutOverride: (event) => {
+        if (root.editing)
+            return
+        if (event.key === Qt.Key_Delete || (event.key === Qt.Key_Space && root.type === "boolean"))
+            event.accepted = true
+    }
     Keys.onPressed: (event) => {
         if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || (event.key === Qt.Key_Space && root.type === "boolean")) {
             root.beginEdit()

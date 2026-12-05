@@ -145,6 +145,13 @@ public:
         return int(std::count_if(calls.cbegin(), calls.cend(),
                                  [&](const QString &c) { return c.startsWith(prefix); }));
     }
+    QStringList relinkCalls;
+    Q_INVOKABLE int relinkFile(const QString &oldPath, const QString &newPath)
+    {
+        relinkCalls << oldPath + "|" + newPath;
+        calls << QStringLiteral("relinkFile|%1|%2").arg(oldPath, newPath);
+        return ++nextId;
+    }
 
     Q_INVOKABLE int setRating(const QString &path, int rating)
     {
@@ -478,6 +485,7 @@ public:
         case KnowledgeQueryModel::MissingRole: return r.value("missing", false);
         case KnowledgeQueryModel::MimeTypeRole: return r.value("mime", QStringLiteral("text/plain"));
         case KnowledgeQueryModel::MTimeMsRole: return r.value("mtime", 0.0);
+        case KnowledgeQueryModel::IsDirRole: return r.value("is_dir", false);
         default: return {};
         }
     }
@@ -486,7 +494,8 @@ public:
         return {{KnowledgeQueryModel::PathRole, "path"}, {KnowledgeQueryModel::NameRole, "name"},
                 {KnowledgeQueryModel::RatingRole, "rating"}, {KnowledgeQueryModel::TagsRole, "tags"},
                 {KnowledgeQueryModel::ValuesRole, "values"}, {KnowledgeQueryModel::MissingRole, "missing"},
-                {KnowledgeQueryModel::MimeTypeRole, "mimeType"}, {KnowledgeQueryModel::MTimeMsRole, "mtimeMs"}};
+                {KnowledgeQueryModel::MimeTypeRole, "mimeType"}, {KnowledgeQueryModel::MTimeMsRole, "mtimeMs"},
+                {KnowledgeQueryModel::IsDirRole, "isDir"}};
     }
     void setRows(const QList<QVariantMap> &rows)
     {
@@ -1384,6 +1393,7 @@ private:
         QObject owner;
         KnowledgeStub knowledge;
         QueryStub query;
+        SavedViewsStub views;
         UndoManagerProbe undoProbe;
         bool useUndoProbe = false;
         QString initialFilePath;
@@ -1478,6 +1488,7 @@ private:
             ctx->setContextProperty("sessionState", new SessionState(&owner));
             ctx->setContextProperty("knowledge", &knowledge);
             ctx->setContextProperty("knowledgeQuery", &query);
+            ctx->setContextProperty("savedViews", &views);
             engine.load(QUrl::fromLocalFile(QStringLiteral(TEST_SOURCE_DIR "/src/qml/Main.qml")));
             if (engine.rootObjects().isEmpty())
                 return false;
@@ -1491,6 +1502,13 @@ private:
             return QTest::qWaitForWindowExposed(window) && QTest::qWaitForWindowActive(window);
         }
         QQuickItem *item(const QString &name) { return ViewHarness::findItem(window->contentItem(), name); }
+        int rowForPath(const QString &path) const
+        {
+            for (int row = 0; row < fileModel->rowCount(); ++row)
+                if (fileModel->filePath(row) == path)
+                    return row;
+            return -1;
+        }
         QQuickItem *activeSubView()
         {
             QVariant ret;
@@ -1916,9 +1934,11 @@ private:
                 QVariantMap{{"value", "doing"}, {"label", "Doing"}, {"slot", 1}},
                 QVariantMap{{"value", "done"}, {"label", "Done"}, {"slot", 2}}};
     }
-    static QVariantMap fileRow(const QString &path, const QVariantMap &values = {}, const QString &mime = "text/plain")
+    static QVariantMap fileRow(const QString &path, const QVariantMap &values = {},
+                               const QString &mime = "text/plain", bool isDir = false)
     {
-        return {{"path", path}, {"values", values}, {"mime", mime}, {"rating", 0}, {"tags", QVariantList()}};
+        return {{"path", path}, {"values", values}, {"mime", mime}, {"rating", 0},
+                {"tags", QVariantList()}, {"is_dir", isDir}};
     }
 
 private slots:
@@ -2443,7 +2463,7 @@ private slots:
         // Space previews in list order; Return opens.
         QTest::keyClick(&v.h.view, Qt::Key_Down);
         QSignalSpy preview(v.root, SIGNAL(previewRequested(QString,QVariant)));
-        QSignalSpy opened(v.root, SIGNAL(fileActivated(QString)));
+        QSignalSpy opened(v.root, SIGNAL(fileActivated(QString,bool)));
         QTest::keyClick(&v.h.view, Qt::Key_Space);
         QCOMPARE(preview.count(), 1);
         QCOMPARE(preview.at(0).at(0).toString(), QStringLiteral("/w/docs/b.txt"));
@@ -2911,6 +2931,370 @@ private slots:
         QVERIFY(mainSource.contains(QStringLiteral("Knowledge.SavedViewsBar")));
         QVERIFY(mainSource.contains(QStringLiteral("viewsModel: typeof savedViews")));
         QVERIFY(mainSource.contains(QStringLiteral("queryModel: typeof knowledgeQuery")));
+    }
+
+    // ── Whole-branch review fixes ─────────────────────────────────────────
+    // C1: a saved-view chip must actually switch the window, through the same
+    // onViewActivated wiring the bar uses, and Ctrl+3 must return to files.
+    void testSavedViewChipShowsListAndBoardInTheWindow()
+    {
+        App app;
+        app.views.rows << QVariantMap{{"view_id", "list-view"}, {"name", "List"},
+            {"view_type", "list"}, {"scope", "all"}, {"query", QVariantMap{}},
+            {"presentation", QVariantMap{}}, {"sort_order", 0}}
+            << QVariantMap{{"view_id", "folder-view"}, {"name", "Folder list"},
+                {"view_type", "list"}, {"scope", "folder"}, {"query", QVariantMap{}},
+                {"presentation", QVariantMap{{"scope", "folder"}, {"scopePath", QDir::homePath()}}},
+                {"sort_order", 1}}
+            << QVariantMap{{"view_id", "board-view"}, {"name", "Board"},
+                {"view_type", "board"}, {"scope", "all"}, {"query", QVariantMap{}},
+                {"presentation", QVariantMap{}}, {"sort_order", 2}};
+        app.knowledge.definitions = {textDef("status", "Status", "enum", statusOptions())};
+        app.query.setRows({taggedRow("/w/docs/a.txt", 1, 3), fileRow("/w/docs/b.txt")});
+        QVERIFY(app.load());
+        QTest::qWait(300);
+
+        auto clickChip = [&](const QString &name) {
+            QQuickItem *chip = app.item(name);
+            QVERIFY2(chip, qPrintable(name));
+            QVERIFY2(chip->isVisible(), qPrintable(name));
+            QVERIFY2(chip->width() > 0 && chip->height() > 0, qPrintable(name));
+            QTest::mouseClick(app.window, Qt::LeftButton, {},
+                chip->mapToScene(QPointF(chip->width() / 2, chip->height() / 2)).toPoint());
+        };
+        auto inFiles = [&] {
+            QTRY_VERIFY(!app.window->property("knowledgeViewActive").toBool());
+            QQuickItem *view = app.activeSubView();
+            QTRY_VERIFY(view && view->isVisible());
+        };
+
+        clickChip(QStringLiteral("savedViewChip_list-view"));
+        QTRY_VERIFY(app.window->property("knowledgeViewActive").toBool());
+        QTRY_VERIFY(shown(app.item("knowledgeListView")));
+        QTRY_VERIFY(shown(app.item("knowledgeListRow:/w/docs/a.txt")));
+        QTRY_VERIFY(inside(app.window->activeFocusItem(), app.item("knowledgeListView")));
+        QTest::keyClick(app.window, Qt::Key_3, Qt::ControlModifier);
+        inFiles();
+        QTRY_VERIFY(!shown(app.item("knowledgeListView")));
+
+        // A folder-scoped view leaves the list when the pane moves elsewhere.
+        QVERIFY(QDir(app.home.path()).mkdir("elsewhere"));
+        clickChip(QStringLiteral("savedViewChip_folder-view"));
+        QTRY_VERIFY(app.window->property("knowledgeViewActive").toBool());
+        QTRY_VERIFY(shown(app.item("knowledgeListView")));
+        QVERIFY(QMetaObject::invokeMethod(app.window, "navigateActivePaneTo",
+                                          Q_ARG(QVariant, app.home.filePath("elsewhere"))));
+        QTRY_VERIFY(!app.window->property("knowledgeViewActive").toBool());
+        QTRY_VERIFY(!shown(app.item("knowledgeListView")));
+        QVERIFY(QMetaObject::invokeMethod(app.window, "navigateActivePaneTo",
+                                          Q_ARG(QVariant, app.home.path())));
+
+        // A board-type saved view covers the files without the list flag.
+        clickChip(QStringLiteral("savedViewChip_board-view"));
+        QTRY_COMPARE(app.query.m_viewType, QStringLiteral("board"));
+        QTRY_VERIFY(shown(app.item("knowledgeBoardView")));
+        QVERIFY(!app.window->property("knowledgeViewActive").toBool());
+        QTest::keyClick(app.window, Qt::Key_3, Qt::ControlModifier);
+        QTRY_COMPARE(app.query.m_viewType, QStringLiteral("list"));
+        QTRY_VERIFY(!shown(app.item("knowledgeBoardView")));
+        inFiles();
+    }
+
+    // C2: Delete on a focused tag chip removes the tag, never the file.
+    void testTagChipDeleteDoesNotTrashTheSelection()
+    {
+        App app;
+        app.useUndoProbe = true;
+        app.initialFilePath = app.home.path();
+        const QString path = app.home.filePath("tagged.txt");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("tagged");
+        file.close();
+        app.knowledge.addTagTo(path, "urgent", 0);
+        QVERIFY(app.load());
+        QTRY_COMPARE(app.fileModel->rootPath(), app.home.path());
+        const int row = app.rowForPath(path);
+        QVERIFY(row >= 0);
+        QQuickItem *view = app.activeSubView();
+        QVERIFY(view);
+        view->setProperty("selectedIndices", QVariantList{row});
+
+        app.window->setProperty("inspectorWidth", 280);
+        QTest::keyClick(app.window, Qt::Key_I, Qt::ControlModifier);
+        QTRY_VERIFY(app.item("knowledgeFilePane"));
+        QQuickItem *chip = nullptr;
+        QTRY_VERIFY((chip = app.item("tagChip_urgent")));
+        chip->forceActiveFocus();
+        QTRY_VERIFY(chip->hasActiveFocus());
+
+        QTest::keyClick(app.window, Qt::Key_Delete);
+        QCOMPARE(app.undoProbe.trashCalls, 0);
+        QTRY_COMPARE(app.knowledge.callCount("removeTag|"), 1);
+        QVERIFY(app.knowledge.calls.last().endsWith(QStringLiteral("|urgent")));
+        QVERIFY(QFileInfo::exists(path));
+    }
+
+    // C2: Space on a board card previews it; the window's quick-preview
+    // shortcut must not swallow the key first.
+    void testBoardSpacePreviewsInsteadOfBeingSwallowed()
+    {
+        App app;
+        app.initialFilePath = app.home.path();
+        const QString path = app.home.filePath("card.txt");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("card");
+        file.close();
+        app.knowledge.definitions = {textDef("status", "Status", "enum", statusOptions())};
+        app.query.setRows({fileRow(path, {{"status", "todo"}})});
+        QVERIFY(app.load());
+        QTRY_COMPARE(app.fileModel->rootPath(), app.home.path());
+        QTest::qWait(200);
+
+        QTest::keyClick(app.window, Qt::Key_4, Qt::ControlModifier);
+        QTRY_VERIFY(shown(app.item("knowledgeBoardView")));
+        QQuickItem *board = app.item("knowledgeBoardView");
+        QTRY_COMPARE(board->property("focusedPath").toString(), path);
+        board->forceActiveFocus();
+        QTest::keyClick(app.window, Qt::Key_Space);
+        QTRY_VERIFY(app.item("quickPreview"));
+        QTRY_VERIFY(app.item("quickPreview")->property("active").toBool());
+        QCOMPARE(app.item("quickPreview")->property("filePath").toString(), path);
+    }
+
+    // C2: Delete on a property row clears its value, never the file.
+    void testPropertyRowDeleteDoesNotTrashTheSelection()
+    {
+        App app;
+        app.useUndoProbe = true;
+        app.initialFilePath = app.home.path();
+        const QString path = app.home.filePath("notes.txt");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("notes");
+        file.close();
+        app.knowledge.setValueOn(path, "notes", "draft");
+        app.knowledge.definitions = {textDef("notes", "Notes", "text")};
+        QVERIFY(app.load());
+        QTRY_COMPARE(app.fileModel->rootPath(), app.home.path());
+        const int row = app.rowForPath(path);
+        QVERIFY(row >= 0);
+        QQuickItem *view = app.activeSubView();
+        QVERIFY(view);
+        view->setProperty("selectedIndices", QVariantList{row});
+
+        app.window->setProperty("inspectorWidth", 280);
+        QTest::keyClick(app.window, Qt::Key_I, Qt::ControlModifier);
+        QQuickItem *propertyRow = nullptr;
+        QTRY_VERIFY((propertyRow = app.item("inspectorProperty_notes")));
+        propertyRow->forceActiveFocus();
+        QTRY_VERIFY(propertyRow->hasActiveFocus());
+        QTest::keyClick(app.window, Qt::Key_Delete);
+        QCOMPARE(app.undoProbe.trashCalls, 0);
+        QTRY_VERIFY(app.knowledge.calls.contains(
+            QStringLiteral("setValue|%1|notes|<clear>").arg(path)));
+    }
+
+    // I1: the coverage/status lines must have a real height (fontInfo existed
+    // nowhere, so both lines rendered at height 0).
+    void testCoverageAndStatusLinesHaveHeight()
+    {
+        auto datedRows = [](int n) {
+            QList<QVariantMap> rows;
+            for (int i = 0; i < n; ++i)
+                rows << fileRow(QStringLiteral("/w/f%1.txt").arg(i, 3, 10, QLatin1Char('0')),
+                                {{"status", i % 2 ? "todo" : "done"},
+                                 {"due", QDate::currentDate().toString(Qt::ISODate)}});
+            return rows;
+        };
+        {
+            KView v;
+            v.stub.definitions = {textDef("status", "Status", "enum", statusOptions()),
+                                  textDef("due", "Due", "date")};
+            QList<QVariantMap> rows = datedRows(450);
+            v.query.setRows(rows.mid(0, 200));
+            v.query.rest = rows.mid(200);
+            QVERIFY(v.h.load("src/qml/knowledge/KnowledgeBoardView.qml", "harnessModel"));
+            v.root = v.h.view.rootObject();
+            v.root->setProperty("maxRows", 300);
+            v.root->setProperty("service", QVariant::fromValue(static_cast<QObject *>(&v.stub)));
+            v.root->setProperty("queryModel", QVariant::fromValue(static_cast<QObject *>(&v.query)));
+            QTRY_VERIFY(v.h.item("boardCoverage")->isVisible());
+            QVERIFY2(v.h.item("boardCoverage")->height() > 0,
+                     qPrintable(QString::number(v.h.item("boardCoverage")->height())));
+            v.root->setProperty("status", QStringLiteral("Status Todo applied to 2 files"));
+            QTRY_VERIFY(v.h.item("boardStatus")->isVisible());
+            QVERIFY(v.h.item("boardStatus")->height() > 0);
+        }
+        {
+            KView v;
+            v.stub.definitions = {textDef("status", "Status", "enum", statusOptions()),
+                                  textDef("due", "Due", "date")};
+            QList<QVariantMap> rows = datedRows(260);
+            v.query.setRows(rows.mid(0, 200));
+            v.query.rest = rows.mid(200);
+            QVERIFY(v.h.load("src/qml/knowledge/KnowledgeCalendarView.qml", "harnessModel"));
+            v.root = v.h.view.rootObject();
+            v.root->setProperty("maxRows", 100);
+            v.root->setProperty("service", QVariant::fromValue(static_cast<QObject *>(&v.stub)));
+            v.root->setProperty("queryModel", QVariant::fromValue(static_cast<QObject *>(&v.query)));
+            QTRY_VERIFY(v.h.item("calendarCoverage")->isVisible());
+            QVERIFY2(v.h.item("calendarCoverage")->height() > 0,
+                     qPrintable(QString::number(v.h.item("calendarCoverage")->height())));
+            v.root->setProperty("status", QStringLiteral("Due applied to 3 files"));
+            QTRY_VERIFY(v.h.item("calendarStatus")->isVisible());
+            QVERIFY(v.h.item("calendarStatus")->height() > 0);
+        }
+    }
+
+    // I2: completing an in-app rename relinks the knowledge row.
+    void testInAppRenameRelinksKnowledge()
+    {
+        App app;
+        app.initialFilePath = app.home.path();
+        const QString oldPath = app.home.filePath("old-name.txt");
+        QFile file(oldPath);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("rename me");
+        file.close();
+        QVERIFY(app.load());
+        QTRY_COMPARE(app.fileModel->rootPath(), app.home.path());
+
+        QVERIFY(QMetaObject::invokeMethod(app.window, "openRenameDialogForPath",
+                                          Q_ARG(QVariant, oldPath)));
+        QQuickItem *dialog = nullptr;
+        QTRY_VERIFY((dialog = app.item("renameDialog")));
+        QObject *field = dialog->property("field").value<QObject *>();
+        QVERIFY(field);
+        field->setProperty("text", QStringLiteral("new-name.txt"));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "accept"));
+        const QString newPath = app.home.filePath("new-name.txt");
+        QTRY_VERIFY(QFileInfo::exists(newPath));
+        QTRY_VERIFY(app.knowledge.relinkCalls.contains(oldPath + "|" + newPath));
+    }
+
+    // I3: with the page editor as an overlay, Delete must not act on the
+    // hidden file selection.
+    void testPageEditorOverlayHidesTheFileSelectionFromDelete()
+    {
+        App app;
+        app.useUndoProbe = true;
+        app.initialFilePath = app.home.path();
+        const QString path = app.home.filePath("hidden-selection.txt");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("still here");
+        file.close();
+        QVERIFY(app.load());
+        QTRY_COMPARE(app.fileModel->rootPath(), app.home.path());
+        const int row = app.rowForPath(path);
+        QVERIFY(row >= 0);
+        QQuickItem *view = app.activeSubView();
+        QVERIFY(view);
+        view->setProperty("selectedIndices", QVariantList{row});
+        QVariant selected;
+        QVERIFY(QMetaObject::invokeMethod(app.window, "getSelectedPaths",
+            Q_RETURN_ARG(QVariant, selected), Q_ARG(QVariant, QStringLiteral("primary"))));
+        QCOMPARE(selected.toStringList(), QStringList{path});
+
+        QVERIFY(QMetaObject::invokeMethod(app.window, "openPageEditor",
+                                          Q_ARG(QVariant, path)));
+        QTRY_VERIFY(app.window->property("pageEditorOpen").toBool());
+        QTRY_VERIFY(app.window->property("pageEditorOverlay").toBool());
+        QVERIFY(QMetaObject::invokeMethod(app.window, "getSelectedPaths",
+            Q_RETURN_ARG(QVariant, selected), Q_ARG(QVariant, QStringLiteral("primary"))));
+        QVERIFY(selected.toStringList().isEmpty());
+        QQuickItem *page = app.item("pageEditor");
+        QVERIFY(page);
+        page->forceActiveFocus();
+        QTest::keyClick(app.window, Qt::Key_Delete);
+        QTest::qWait(100);
+        QCOMPARE(app.undoProbe.trashCalls, 0);
+        QVERIFY(QFileInfo::exists(path));
+    }
+
+    // I4: Return on a folder row navigates instead of opening the folder as
+    // a file.
+    void testFolderCardReturnNavigatesThroughTheWindow()
+    {
+        App app;
+        app.initialFilePath = app.home.path();
+        QVERIFY(QDir(app.home.path()).mkdir("sub"));
+        const QString sub = app.home.filePath("sub");
+        app.query.setRows({fileRow(sub, {}, "inode/directory", true)});
+        QVERIFY(app.load());
+        QTRY_COMPARE(app.fileModel->rootPath(), app.home.path());
+        QVERIFY(QMetaObject::invokeMethod(app.window, "activateKnowledgeListView"));
+        QTRY_VERIFY(shown(app.item("knowledgeListView")));
+        QTRY_VERIFY(inside(app.window->activeFocusItem(), app.item("knowledgeListView")));
+        QTest::keyClick(app.window, Qt::Key_Return);
+        QTRY_COMPARE(QFileInfo(app.fileModel->rootPath()).canonicalFilePath(),
+                     QFileInfo(sub).canonicalFilePath());
+        QVERIFY(app.window->property("runCandidatePath").toString().isEmpty());
+    }
+
+    // I5: applying a property filter from the file view shows the result as
+    // the knowledge list instead of silently changing a hidden model.
+    void testFilterApplyFromFileViewShowsTheKnowledgeList()
+    {
+        App app;
+        app.initialFilePath = app.home.path();
+        app.knowledge.definitions = {textDef("status", "Status", "enum", statusOptions())};
+        app.query.setRows({taggedRow("/w/docs/a.txt", 1, 3)});
+        QVERIFY(app.load());
+        QTRY_COMPARE(app.fileModel->rootPath(), app.home.path());
+        QTest::qWait(200);
+
+        QVERIFY(QMetaObject::invokeMethod(app.window, "openSearch"));
+        QQuickItem *panel = nullptr;
+        QTRY_VERIFY((panel = app.item("filterPanel")));
+        QTRY_VERIFY(panel->property("propertyDefinitions").toList().size() >= 1);
+        panel->setProperty("propertyKey", QStringLiteral("status"));
+        panel->setProperty("propertyOperator", QStringLiteral("eq"));
+        panel->setProperty("propertyValue", QStringLiteral("todo"));
+        QVERIFY(QMetaObject::invokeMethod(panel, "applyPropertyFilter"));
+        QTRY_VERIFY(app.window->property("knowledgeViewActive").toBool());
+        QTRY_VERIFY(shown(app.item("knowledgeListView")));
+        QTRY_VERIFY(shown(app.item("knowledgeListRow:/w/docs/a.txt")));
+    }
+
+    // I6: Ctrl+I / Ctrl+Shift+P inside a board act on the focused card, not
+    // the pane folder.
+    void testBoardFocusedPathIsTheInspectorAndPageTarget()
+    {
+        App app;
+        app.initialFilePath = app.home.path();
+        const QString path = app.home.filePath("focused-card.txt");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("focused");
+        file.close();
+        app.knowledge.definitions = {textDef("status", "Status", "enum", statusOptions())};
+        app.query.setRows({fileRow(path, {{"status", "todo"}})});
+        QVERIFY(app.load());
+        QTRY_COMPARE(app.fileModel->rootPath(), app.home.path());
+        QTest::qWait(200);
+
+        QTest::keyClick(app.window, Qt::Key_4, Qt::ControlModifier);
+        QTRY_VERIFY(shown(app.item("knowledgeBoardView")));
+        QQuickItem *board = app.item("knowledgeBoardView");
+        board->setProperty("focusedPath", path);
+        QCOMPARE(board->property("focusedPath").toString(), path);
+
+        QVariant result;
+        QVERIFY(QMetaObject::invokeMethod(app.window, "inspectorSelectionPaths",
+                                          Q_RETURN_ARG(QVariant, result)));
+        QCOMPARE(result.toStringList(), QStringList{path});
+        QVERIFY(QMetaObject::invokeMethod(app.window, "pageTargetPath",
+                                          Q_RETURN_ARG(QVariant, result)));
+        QCOMPARE(result.toString(), path);
+
+        QTest::keyClick(app.window, Qt::Key_I, Qt::ControlModifier);
+        QTRY_VERIFY(app.window->property("inspectorOpen").toBool());
+        QQuickItem *pane = nullptr;
+        QTRY_VERIFY((pane = app.item("knowledgeFilePane")));
+        QTRY_VERIFY(pane->property("paths").toList().contains(path));
     }
 };
 

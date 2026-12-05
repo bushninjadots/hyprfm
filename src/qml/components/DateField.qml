@@ -320,6 +320,11 @@ FocusScope {
                 Accessible.role: Accessible.Table
                 Accessible.name: qsTr("Calendar, %1").arg(calendar.cursor.toLocaleDateString(Qt.locale(), Locale.LongFormat))
 
+                Keys.priority: Keys.BeforeItem
+                Keys.onShortcutOverride: (event) => {
+                    if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                        event.accepted = true
+                }
                 Keys.onPressed: (event) => {
                     if (event.key === Qt.Key_Left) calendar.cursor = root.addDays(calendar.cursor, -1)
                     else if (event.key === Qt.Key_Right) calendar.cursor = root.addDays(calendar.cursor, 1)

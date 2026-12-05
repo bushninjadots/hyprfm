@@ -84,6 +84,16 @@ FocusScope {
         root.tagRemoved(name)
     }
 
+    // Chips remove tags with Delete/Backspace; claim those so a window-level
+    // Delete (trash) cannot act on the file selection behind the inspector.
+    Keys.priority: Keys.BeforeItem
+    Keys.onShortcutOverride: (event) => {
+        // Only a focused chip consumes these; the text field keeps Backspace
+        // and Delete for editing.
+        if ((event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace) && root._chipFocused())
+            event.accepted = true
+    }
+
     onActiveFocusChanged: if (activeFocus && !field.activeFocus && !root._chipFocused()) field.forceActiveFocus()
 
     function _chipFocused() {

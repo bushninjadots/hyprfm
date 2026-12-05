@@ -17,7 +17,7 @@ FocusScope {
     property string readOnlyReason: ""
     property bool active: visible
 
-    signal fileActivated(string path)
+    signal fileActivated(string path, bool isDirectory)
     signal previewRequested(string path, var orderedPaths)
     signal createPropertyRequested(string key, string valueType)
 
@@ -37,7 +37,7 @@ FocusScope {
     property var _batches: ({})
     property int _batchSeq: 0
 
-    readonly property var _role: ({ path: 258, name: 260, values: 264, mime: 267, mtime: 269 })
+    readonly property var _role: ({ path: 258, name: 260, values: 264, mime: 267, mtime: 269, isDir: 270 })
 
     readonly property var dateDefs: {
         const out = []
@@ -179,6 +179,7 @@ FocusScope {
             const idx = m.index(i, 0)
             out.push({ path: String(m.data(idx, _role.path)), name: String(m.data(idx, _role.name)),
                        values: m.data(idx, _role.values) || ({}), mime: String(m.data(idx, _role.mime) || ""),
+                       isDir: !!m.data(idx, _role.isDir),
                        mtime: Number(m.data(idx, _role.mtime)) || 0 })
         }
         return out
@@ -302,6 +303,32 @@ FocusScope {
         return todo.length
     }
 
+    // The calendar has no single focused card: the week row shows the files of
+    // the focused day, so focusedPath is the day-list row when that is open and
+    // otherwise the first file on the focused day (empty for an empty day).
+    readonly property string focusedPath: {
+        const files = root.byDate[root.focusedDate] || []
+        if (dayList.visible) {
+            const chosen = files[dayListView.currentIndex]
+            if (chosen)
+                return chosen.path
+        }
+        return files.length ? files[0].path : ""
+    }
+    function isDirOf(path) {
+        for (let i = 0; i < root.rows.length; ++i)
+            if (root.rows[i].path === path)
+                return !!root.rows[i].isDir
+        return false
+    }
+
+    // Claim the fast keys so a window-level Delete (trash) or Space (quick
+    // preview) cannot act while the calendar has focus.
+    Keys.priority: Keys.BeforeItem
+    Keys.onShortcutOverride: (event) => {
+        if (event.key === Qt.Key_Space || event.key === Qt.Key_Delete)
+            event.accepted = true
+    }
     Keys.onPressed: (event) => {
         if (dayList.visible)
             return
@@ -577,7 +604,7 @@ FocusScope {
                             ToolTip.text: root.refusal()
                             TapHandler {
                                 onTapped: { root.forceActiveFocus(); root.focusedDate = cell.modelData.date }
-                                onDoubleTapped: root.fileActivated(entry.modelData.path)
+                                onDoubleTapped: root.fileActivated(entry.modelData.path, !!entry.modelData.isDir)
                             }
                         }
                     }
@@ -669,7 +696,7 @@ FocusScope {
                 const list = root.byDate[root.focusedDate] || []
                 const current = list[dayListView.currentIndex]
                 if (event.key === Qt.Key_Escape) root.closeDayList()
-                else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && current) root.fileActivated(current.path)
+                else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && current) root.fileActivated(current.path, root.isDirOf(current.path))
                 else if (event.key === Qt.Key_Space && current) root.previewRequested(current.path, list.map(r => r.path))
                 else return
                 event.accepted = true
@@ -723,6 +750,11 @@ FocusScope {
         }
     }
 
+    FontMetrics {
+        id: fontInfo
+        font: statusLine.font
+    }
+
     Text {
         id: coverage
         objectName: "calendarCoverage"
@@ -730,7 +762,7 @@ FocusScope {
         anchors.bottom: parent.bottom
         anchors.margins: 8
         width: Math.min(implicitWidth, parent.width * 0.6)
-        height: text !== "" ? Math.ceil(fontInfo.pixelSize * 1.6) : 0
+        height: text !== "" ? Math.ceil(fontInfo.height) : 0
         visible: text !== ""
         text: root.coverageText
         color: root.capped ? Theme.error : Theme.muted
@@ -748,7 +780,7 @@ FocusScope {
         anchors.bottom: parent.bottom
         anchors.margins: 8
         // Fixed line height: binding to implicitHeight here loops through elide.
-        height: text !== "" ? Math.ceil(fontInfo.pixelSize * 1.6) : 0
+        height: text !== "" ? Math.ceil(fontInfo.height) : 0
         text: root.status !== "" ? root.status
             : root.usingModified && root.stateText === "" ? qsTr("Modified dates are read-only here") : ""
         color: root.status.indexOf("[!]") === 0 ? Theme.error : Theme.muted

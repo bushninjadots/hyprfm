@@ -70,6 +70,8 @@ QVariant KnowledgeQueryModel::data(const QModelIndex &index, int role) const
         return row.value(QStringLiteral("size_bytes"));
     case MTimeMsRole:
         return row.value(QStringLiteral("mtime_ms"));
+    case IsDirRole:
+        return row.value(QStringLiteral("is_dir"));
     default:
         return {};
     }
@@ -91,6 +93,7 @@ QHash<int, QByteArray> KnowledgeQueryModel::roleNames() const
         {MimeTypeRole, "mimeType"},
         {SizeBytesRole, "sizeBytes"},
         {MTimeMsRole, "mtimeMs"},
+        {IsDirRole, "isDir"},
     };
 }
 

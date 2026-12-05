@@ -554,6 +554,11 @@ FocusScope {
             Accessible.role: Accessible.Button
             Accessible.name: qsTr("%1, %2").arg(section.title).arg(section.expanded ? qsTr("expanded") : qsTr("collapsed"))
             Accessible.focusable: true
+            Keys.priority: Keys.BeforeItem
+            Keys.onShortcutOverride: (event) => {
+                if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                    event.accepted = true
+            }
             Keys.onPressed: (event) => {
                 if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                     section.expanded = !section.expanded

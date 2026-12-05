@@ -2054,11 +2054,13 @@ QVariantMap KnowledgeStore::query(const QVariantMap &ast, int limit, int offset,
     while (rowsQuery.next()) {
         const QString fileId = rowsQuery.value(0).toString();
         const QString path = rowsQuery.value(1).toString();
+        const QFileInfo info(path);
         QVariantMap row = {
             {QStringLiteral("file_id"), fileId},
             {QStringLiteral("path"), path},
             {QStringLiteral("path_key"), rowsQuery.value(2).toString()},
-            {QStringLiteral("name"), QFileInfo(path).fileName()},
+            {QStringLiteral("name"), info.fileName()},
+            {QStringLiteral("is_dir"), info.isDir()},
             {QStringLiteral("rating"),
              rowsQuery.value(3).isNull() ? 0 : rowsQuery.value(3).toInt()},
             {QStringLiteral("missing"), !rowsQuery.value(4).isNull()},

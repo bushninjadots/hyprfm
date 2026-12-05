@@ -18,14 +18,17 @@ FocusScope {
     property bool active: visible
     readonly property bool motionOn: visible && active && !Theme.reducedMotion
 
-    signal fileActivated(string path)
+    signal fileActivated(string path, bool isDirectory)
     signal previewRequested(string path, var orderedPaths)
 
     readonly property int rowHeight: Math.round(44 * Theme.uiScale)
     readonly property alias currentIndex: list.currentIndex
     readonly property alias listView: list
+    // The row the window's inspector and page editor act on while this view
+    // covers the files (I6).
+    readonly property string focusedPath: root.pathAt(list.currentIndex)
 
-    readonly property var _role: ({ path: 258 })
+    readonly property var _role: ({ path: 258, isDir: 270 })
     function orderedPaths() {
         const m = root.queryModel
         const out = []
@@ -38,6 +41,10 @@ FocusScope {
     function pathAt(i) {
         const m = root.queryModel
         return m && i >= 0 && i < m.rowCount() ? String(m.data(m.index(i, 0), _role.path)) : ""
+    }
+    function isDirAt(i) {
+        const m = root.queryModel
+        return !!(m && i >= 0 && i < m.rowCount() && m.data(m.index(i, 0), _role.isDir))
     }
     function selectAll() {}
     function focusPath(path) {
@@ -95,6 +102,13 @@ FocusScope {
         return ""
     }
 
+    // Claim the fast keys so a window-level Delete (trash) or Space (quick
+    // preview) cannot act while the list has focus.
+    Keys.priority: Keys.BeforeItem
+    Keys.onShortcutOverride: (event) => {
+        if (event.key === Qt.Key_Space || event.key === Qt.Key_Delete)
+            event.accepted = true
+    }
     Keys.onPressed: (event) => {
         if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
             return
@@ -108,7 +122,7 @@ FocusScope {
         else if (event.key === Qt.Key_Space && list.currentIndex >= 0)
             root.previewRequested(root.pathAt(list.currentIndex), root.orderedPaths())
         else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && list.currentIndex >= 0)
-            root.fileActivated(root.pathAt(list.currentIndex))
+            root.fileActivated(root.pathAt(list.currentIndex), root.isDirAt(list.currentIndex))
         else return
         event.accepted = true
     }
@@ -156,6 +170,7 @@ FocusScope {
             required property string mimeType
             required property double mtimeMs
             required property bool missing
+            required property bool isDir
             // sizeBytes through the model object: a model without that role
             // still builds rows.
             required property var model
@@ -274,7 +289,7 @@ FocusScope {
             }
             TapHandler {
                 onTapped: { list.currentIndex = rowItem.index; list.forceActiveFocus() }
-                onDoubleTapped: root.fileActivated(rowItem.path)
+                onDoubleTapped: root.fileActivated(rowItem.path, rowItem.isDir)
             }
         }
     }

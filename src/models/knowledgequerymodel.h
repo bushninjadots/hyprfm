@@ -36,6 +36,7 @@ public:
         MimeTypeRole,
         SizeBytesRole,
         MTimeMsRole,
+        IsDirRole,
     };
     Q_ENUM(Roles)
 

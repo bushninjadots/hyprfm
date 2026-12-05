@@ -5,6 +5,7 @@ import Quill as Q
 
 Rectangle {
     id: root
+    objectName: "filterPanel"
     Accessible.role: Accessible.Grouping
     Accessible.name: "Search filters"
 

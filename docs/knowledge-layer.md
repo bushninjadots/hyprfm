@@ -90,9 +90,21 @@ sqlite3 -readonly ~/.local/share/hyprfm/HyprFM/knowledge.sqlite \
 
 ## Moving and renaming files
 
-Renames and moves done in HyprFM carry the knowledge along (`relinkFile`). A
-file moved by another program loses the link. It is marked missing, not
-deleted, so its notes can be relinked.
+A rename completed in HyprFM (the rename dialog / F2) carries the knowledge
+along: after the filesystem rename succeeds the window calls
+`relinkFile(oldPath, newPath)`, so tags, rating, typed properties and the
+Markdown page stay attached to the same file row.
+
+Moves and copies done in HyprFM are **not** relinked in v1. `FileOperations`
+does not report a reliable old-to-new mapping, and guessing one from unordered
+path lists could attach notes to the wrong file.
+
+A file moved, renamed or deleted by another program loses the link. Its
+knowledge row keeps the old path and is **not** marked missing automatically:
+the store has `markMissing(fileId, ...)` and the query/model understand the
+flag, but no scan or delete hook sets it in this version. The row is therefore
+neither deleted nor silently attached to another path; its notes remain under
+the old path for a future relink.
 
 ## Keyboard
 
@@ -107,6 +119,12 @@ bound twice with `[!]`, because Qt then fires neither.
 | Open page | Ctrl+Shift+P | `page_editor` |
 | Save view | Ctrl+Shift+S | `save_view` |
 | Board / calendar / gallery view | Ctrl+4 / Ctrl+5 / Ctrl+6 | `knowledge_board` / `knowledge_calendar` / `knowledge_gallery` |
+
+While a knowledge view covers the files, **Ctrl+I** and **Ctrl+Shift+P** act on
+the focused item in that view: the list row, board card or gallery card. The
+calendar has no single focused card, so it uses the file list's current row
+when the day list is open and otherwise the first file on the focused day (an
+empty day falls back to "nothing selected").
 
 Fixed keys (listed in the dialog, not rebindable):
 

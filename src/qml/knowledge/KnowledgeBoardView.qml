@@ -20,7 +20,7 @@ FocusScope {
     readonly property bool editable: readOnlyReason === "" && !!service && service.ready === true
     readonly property bool motionOn: visible && active && !Theme.reducedMotion
 
-    signal fileActivated(string path)
+    signal fileActivated(string path, bool isDirectory)
     signal previewRequested(string path, var orderedPaths)
     signal createPropertyRequested(string key, string valueType)
 
@@ -43,7 +43,7 @@ FocusScope {
 
     // Roles of KnowledgeQueryModel (Qt::UserRole + n, see knowledgequerymodel.h).
     readonly property var _role: ({ path: 258, name: 260, rating: 261, tags: 262, values: 264,
-                                    missing: 266, mime: 267 })
+                                    missing: 266, mime: 267, isDir: 270 })
 
     readonly property var groupDef: {
         let first = null
@@ -167,6 +167,7 @@ FocusScope {
             out.push({ path: String(m.data(idx, _role.path)), name: String(m.data(idx, _role.name)),
                        rating: Number(m.data(idx, _role.rating)) || 0, tags: m.data(idx, _role.tags) || [],
                        values: m.data(idx, _role.values) || ({}), missing: !!m.data(idx, _role.missing),
+                       isDir: !!m.data(idx, _role.isDir),
                        mime: String(m.data(idx, _role.mime) || "") })
         }
         return out
@@ -330,6 +331,20 @@ FocusScope {
         root.focusedPath = cards[Math.max(0, Math.min(row, cards.length - 1))].path
     }
 
+    function isDirOf(path) {
+        for (let i = 0; i < root.rows.length; ++i)
+            if (root.rows[i].path === path)
+                return !!root.rows[i].isDir
+        return false
+    }
+
+    // Claim the fast keys so a window-level Delete (trash) or Space (quick
+    // preview) cannot act while the board has focus.
+    Keys.priority: Keys.BeforeItem
+    Keys.onShortcutOverride: (event) => {
+        if (event.key === Qt.Key_Space || event.key === Qt.Key_Delete)
+            event.accepted = true
+    }
     Keys.onPressed: (event) => {
         const mods = event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.ShiftModifier | Qt.MetaModifier)
         const spot = root.focusedSpot
@@ -348,7 +363,7 @@ FocusScope {
         } else if (event.key === Qt.Key_Down && spot) {
             root.focusAt(col, row + 1)
         } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && root.focusedPath !== "") {
-            root.fileActivated(root.focusedPath)
+            root.fileActivated(root.focusedPath, root.isDirOf(root.focusedPath))
         } else if (event.key === Qt.Key_Space && root.focusedPath !== "") {
             root.previewRequested(root.focusedPath, root.orderedPaths)
         } else {
@@ -623,7 +638,7 @@ FocusScope {
                     TapHandler {
                         acceptedModifiers: Qt.NoModifier
                         onTapped: { root.forceActiveFocus(); root.selectedPaths = ({}); root.focusedPath = card.modelData.path }
-                        onDoubleTapped: root.fileActivated(card.modelData.path)
+                        onDoubleTapped: root.fileActivated(card.modelData.path, !!card.modelData.isDir)
                     }
                     TapHandler {
                         acceptedModifiers: Qt.ControlModifier
@@ -711,6 +726,11 @@ FocusScope {
         }
     }
 
+    FontMetrics {
+        id: fontInfo
+        font: statusLine.font
+    }
+
     Text {
         id: coverage
         objectName: "boardCoverage"
@@ -718,7 +738,7 @@ FocusScope {
         anchors.bottom: parent.bottom
         anchors.margins: 8
         width: Math.min(implicitWidth, parent.width * 0.6)
-        height: text !== "" ? Math.ceil(fontInfo.pixelSize * 1.6) : 0
+        height: text !== "" ? Math.ceil(fontInfo.height) : 0
         visible: text !== ""
         text: root.coverageText
         color: root.capped ? Theme.error : Theme.muted
@@ -736,7 +756,7 @@ FocusScope {
         anchors.bottom: parent.bottom
         anchors.margins: 8
         // Fixed line height: binding to implicitHeight here loops through elide.
-        height: text !== "" ? Math.ceil(fontInfo.pixelSize * 1.6) : 0
+        height: text !== "" ? Math.ceil(fontInfo.height) : 0
         text: root.status
         color: root.status.indexOf("[!]") === 0 ? Theme.error : Theme.muted
         font.pointSize: Theme.fontSmall

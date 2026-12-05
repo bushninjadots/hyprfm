@@ -16,7 +16,7 @@ FocusScope {
     property string readOnlyReason: ""
     property bool active: visible
 
-    signal fileActivated(string path)
+    signal fileActivated(string path, bool isDirectory)
     signal previewRequested(string path, var orderedPaths)
     signal createPropertyRequested(string key, string valueType)
 
@@ -36,8 +36,11 @@ FocusScope {
     }
     readonly property alias currentIndex: grid.currentIndex
     readonly property alias gridView: grid
+    // The card the window's inspector and page editor act on while the
+    // gallery covers the files (I6).
+    readonly property string focusedPath: root.pathAt(grid.currentIndex)
 
-    readonly property var _role: ({ path: 258 })
+    readonly property var _role: ({ path: 258, isDir: 270 })
     function orderedPaths() {
         const m = root.queryModel
         const out = []
@@ -50,6 +53,10 @@ FocusScope {
     function pathAt(i) {
         const m = root.queryModel
         return m && i >= 0 && i < m.rowCount() ? String(m.data(m.index(i, 0), _role.path)) : ""
+    }
+    function isDirAt(i) {
+        const m = root.queryModel
+        return !!(m && i >= 0 && i < m.rowCount() && m.data(m.index(i, 0), _role.isDir))
     }
     function grow(step) {
         const sizes = ["S", "M", "L"]
@@ -93,6 +100,13 @@ FocusScope {
         return ""
     }
 
+    // Claim the fast keys so a window-level Delete (trash) or Space (quick
+    // preview) cannot act while the gallery has focus.
+    Keys.priority: Keys.BeforeItem
+    Keys.onShortcutOverride: (event) => {
+        if (event.key === Qt.Key_Space || event.key === Qt.Key_Delete)
+            event.accepted = true
+    }
     Keys.onPressed: (event) => {
         const ctrl = event.modifiers & Qt.ControlModifier
         if (ctrl && (event.key === Qt.Key_Equal || event.key === Qt.Key_Plus)) root.grow(1)
@@ -101,7 +115,7 @@ FocusScope {
         else if (event.key === Qt.Key_Space && grid.currentIndex >= 0)
             root.previewRequested(root.pathAt(grid.currentIndex), root.orderedPaths())
         else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && grid.currentIndex >= 0)
-            root.fileActivated(root.pathAt(grid.currentIndex))
+            root.fileActivated(root.pathAt(grid.currentIndex), root.isDirAt(grid.currentIndex))
         else return
         event.accepted = true
     }
@@ -250,7 +264,7 @@ FocusScope {
             }
             TapHandler {
                 onTapped: { grid.currentIndex = cardItem.index; grid.forceActiveFocus() }
-                onDoubleTapped: root.fileActivated(cardItem.path)
+                onDoubleTapped: root.fileActivated(cardItem.path, root.isDirAt(cardItem.index))
             }
         }
     }
