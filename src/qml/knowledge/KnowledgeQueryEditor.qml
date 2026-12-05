@@ -1,7 +1,7 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 import HyprFM
+import Quill as Q
 import "../components" as Components
 
 ColumnLayout {
@@ -20,22 +20,42 @@ ColumnLayout {
     property var clauses: []
     signal queryValidated(var ast)
 
+    ListModel { id: clauseRows }
+
+    function syncClauseRows() {
+        clauseRows.clear()
+        for (let i = 0; i < root.clauses.length; ++i) {
+            const row = root.clauses[i] || ({})
+            clauseRows.append({
+                kind: String(row.kind || ""),
+                key: String(row.key || ""),
+                op: String(row.op || ""),
+                value: row.value === undefined || row.value === null ? "" : String(row.value)
+            })
+        }
+    }
+
     function loadDefinitions() {
         if (!service || !service.requestPropertyDefinitions)
             return
         definitionsRequestId = service.requestPropertyDefinitions()
     }
 
+    function isList(value) {
+        return value !== null && value !== undefined && typeof value !== "string"
+            && typeof value.length === "number"
+    }
+
     function loadQuery(value) {
         const source = value || {}
-        if (Array.isArray(source.all) && Array.isArray(source.any)) {
+        if (isList(source.all) && isList(source.any)) {
             queryLoadError = qsTr("This view combines AND and OR groups that the editor cannot modify safely.")
             clauses = []
             return
         }
-        const group = Array.isArray(source.all) ? "all"
-            : Array.isArray(source.any) ? "any" : "all"
-        const nodes = source[group] || (source.field ? [source] : [])
+        const group = isList(source.all) ? "all"
+            : isList(source.any) ? "any" : "all"
+        const nodes = isList(source[group]) ? source[group] : (source.field ? [source] : [])
         const loaded = []
         queryLoadError = ""
         for (let i = 0; i < nodes.length; ++i) {
@@ -50,7 +70,7 @@ ColumnLayout {
                 const definition = definitionFor(node.key)
                 kind = definition && definition.value_type === "date" ? "date" : "property"
             }
-            const nodeValue = node.field === "tag" && Array.isArray(node.value)
+            const nodeValue = node.field === "tag" && isList(node.value)
                 ? node.value.join(", ") : node.value ?? ""
             loaded.push({ kind: kind, key: node.key || "", op: node.op || "", value: nodeValue })
         }
@@ -65,7 +85,7 @@ ColumnLayout {
             return false
         }
         for (let i = 0; i < clauses.length; ++i) {
-            const row = clauses[i]
+            const row = clauseRows.get(i)
             if (row.kind === "property" && !row.key) {
                 validationError = qsTr("Choose a property for each property filter.")
                 return false
@@ -137,7 +157,7 @@ ColumnLayout {
     function buildQuery() {
         const nodes = []
         for (let i = 0; i < clauses.length; ++i) {
-            const row = clauses[i]
+            const row = clauseRows.get(i)
             let node
             if (row.kind === "property")
                 node = { field: "property", key: row.key, op: row.op }
@@ -155,7 +175,7 @@ ColumnLayout {
                     value: row.value === true || row.value === "true" }
             else
                 node = { field: "rating", op: row.op, value: Number(row.value) }
-            if (row.op !== "is_empty" && row.op !== "is_set") {
+            if (row.kind !== "tag" && row.op !== "is_empty" && row.op !== "is_set") {
                 const definition = definitionFor(row.key)
                 if (row.kind === "rating" || row.kind === "date" && row.op === "within_days"
                         || definition && definition.value_type === "number")
@@ -231,10 +251,13 @@ ColumnLayout {
     }
 
     function updateClause(index, field, value) {
-        const next = clauses.slice()
-        next[index] = Object.assign({}, next[index])
-        next[index][field] = value
-        clauses = next
+        if (index < 0 || index >= root.clauses.length)
+            return
+        const row = Object.assign({}, root.clauses[index])
+        row[field] = value
+        root.clauses[index] = row
+        if (index < clauseRows.count)
+            clauseRows.setProperty(index, field, field === "value" ? String(value) : value)
     }
 
     function definitionFor(key) {
@@ -255,6 +278,7 @@ ColumnLayout {
         function onDatabaseReadyChanged() { root.loadDefinitions() }
     }
     onQueryChanged: loadQuery(query)
+    onClausesChanged: syncClauseRows()
     Component.onCompleted: {
         loadDefinitions()
         loadQuery(query)
@@ -263,91 +287,95 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
         Text { text: qsTr("Match"); color: Theme.subtext }
-        ComboBox {
+        Q.Dropdown {
             objectName: "queryGroupMode"
             model: [qsTr("all (AND)"), qsTr("any (OR)")]
             currentIndex: root.groupMode === "any" ? 1 : 0
-            onActivated: root.groupMode = currentIndex === 1 ? "any" : "all"
+            onSelected: (index) => root.groupMode = index === 1 ? "any" : "all"
         }
         Item { Layout.fillWidth: true }
-        Button { text: qsTr("+ Property"); onClicked: root.addClause("property") }
-        Button { text: qsTr("+ Tag"); onClicked: root.addClause("tag") }
-        Button { text: qsTr("+ Date"); onClicked: root.addClause("date") }
-        Button { text: qsTr("+ Rating"); onClicked: root.addClause("rating") }
+        Q.Button { text: qsTr("+ Property"); variant: "secondary"; onClicked: root.addClause("property") }
+        Q.Button { text: qsTr("+ Tag"); variant: "secondary"; onClicked: root.addClause("tag") }
+        Q.Button { text: qsTr("+ Date"); variant: "secondary"; onClicked: root.addClause("date") }
+        Q.Button { text: qsTr("+ Rating"); variant: "secondary"; onClicked: root.addClause("rating") }
     }
 
     Repeater {
-        model: root.clauses
+        model: clauseRows
         delegate: RowLayout {
             required property int index
-            required property var modelData
+            required property string kind
+            required property string key
+            required property string op
+            required property var value
             Layout.fillWidth: true
-            ComboBox {
+            Q.Dropdown {
                 objectName: "queryField_" + index
                 model: [qsTr("property"), qsTr("tag"), qsTr("date"), qsTr("rating")]
-                currentIndex: Math.max(0, model.indexOf(modelData.kind))
-                onActivated: root.selectKind(index, ["property", "tag", "date", "rating"][currentIndex])
+                currentIndex: Math.max(0, model.indexOf(kind))
+                onSelected: (fieldIndex) => root.selectKind(index,
+                    ["property", "tag", "date", "rating"][fieldIndex])
             }
-            ComboBox {
+            Q.Dropdown {
                 objectName: "queryProperty_" + index
-                visible: modelData.kind === "property" || modelData.kind === "date"
-                model: root.availableDefinitions(modelData.kind).map(function(def) {
+                visible: kind === "property" || kind === "date"
+                model: root.availableDefinitions(kind).map(function(def) {
                     return def.label || def.key
                 })
-                onActivated: root.selectProperty(index, modelData.kind, currentIndex)
-                Component.onCompleted: {
-                    const definitions = root.availableDefinitions(modelData.kind)
-                    for (let i = 0; i < definitions.length; ++i)
-                        if (definitions[i].key === modelData.key) currentIndex = i
-                }
+                currentIndex: Math.max(0, root.availableDefinitions(kind).findIndex(function(def) {
+                    return def.key === key
+                }))
+                onSelected: (propertyIndex) => root.selectProperty(index, kind, propertyIndex)
             }
-            ComboBox {
+            Q.Dropdown {
                 objectName: "queryOperator_" + index
-                model: root.operatorChoices(modelData)
-                currentIndex: Math.max(0, model.indexOf(modelData.op))
-                onActivated: root.updateClause(index, "op", model[currentIndex])
+                model: root.operatorChoices({kind: kind, key: key})
+                currentIndex: Math.max(0, model.indexOf(op))
+                onSelected: (operatorIndex, operator) => root.updateClause(index, "op", operator)
             }
             Loader {
                 objectName: "queryValue_" + index
                 Layout.fillWidth: true
-                visible: modelData.op !== "is_empty" && modelData.op !== "is_set"
-                property string valueType: modelData.kind === "rating" || modelData.kind === "date"
-                    ? "number" : (root.definitionFor(modelData.key) || {}).value_type || "text"
+                visible: op !== "is_empty" && op !== "is_set"
+                property string valueType: kind === "rating" || kind === "date"
+                    ? "number" : (root.definitionFor(key) || {}).value_type || "text"
                 sourceComponent: valueType === "boolean" || valueType === "enum"
                     ? choiceValueEditor
-                    : ((modelData.kind === "date"
-                        || (root.definitionFor(modelData.key) || {}).value_type === "date")
-                        && modelData.op !== "within_days") ? dateValueEditor : textValueEditor
+                    : ((kind === "date"
+                        || (root.definitionFor(key) || {}).value_type === "date")
+                        && op !== "within_days") ? dateValueEditor : textValueEditor
                 Component {
                     id: dateValueEditor
                     Components.DateField {
-                        value: modelData.value !== undefined ? String(modelData.value) : ""
+                        value: value !== undefined ? String(value) : ""
                         label: qsTr("Filter date")
                         onCommitted: (iso) => root.updateClause(index, "value", iso)
                     }
                 }
                 Component {
                     id: textValueEditor
-                    TextField {
-                        text: modelData.value !== undefined ? String(modelData.value) : ""
-                        placeholderText: modelData.op === "within_days" ? qsTr("Days") : qsTr("Value")
+                    Q.TextField {
+                        objectName: "queryValueInput_" + index
+                        text: value !== undefined ? String(value) : ""
+                        placeholder: op === "within_days" ? qsTr("Days") : qsTr("Value")
                         Accessible.name: qsTr("Filter value")
-                        onTextEdited: root.updateClause(index, "value", text)
+                        onTextEdited: (textValue) => root.updateClause(index, "value", textValue)
                     }
                 }
                 Component {
                     id: choiceValueEditor
-                    ComboBox {
-                        model: root.valueChoices(modelData)
-                        currentIndex: model.indexOf(String(modelData.value))
+                    Q.Dropdown {
+                        model: root.valueChoices({kind: kind, key: key})
+                        currentIndex: model.indexOf(String(value))
                         Accessible.name: qsTr("Filter value")
-                        onActivated: root.updateClause(index, "value",
-                            valueType === "boolean" ? model[currentIndex] === "true" : model[currentIndex])
+                        onSelected: (choiceIndex, choice) => root.updateClause(index, "value",
+                            valueType === "boolean" ? choice === "true" : choice)
                     }
                 }
             }
-            Button {
+            Q.Button {
                 text: qsTr("Remove")
+                variant: "ghost"
                 Accessible.name: qsTr("Remove filter")
                 onClicked: {
                     const next = root.clauses.slice()

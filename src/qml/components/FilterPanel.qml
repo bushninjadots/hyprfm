@@ -1,7 +1,7 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 import HyprFM
+import Quill as Q
 
 Rectangle {
     id: root
@@ -318,47 +318,52 @@ Rectangle {
                 font.pointSize: Theme.fontSmall
                 font.weight: Font.Medium
             }
-            ComboBox {
+            Q.Dropdown {
                 objectName: "filterPropertyKey"
                 Layout.preferredWidth: 150
                 model: root.propertyDefinitions.map(function(definition) {
                     return definition.label || definition.key
                 })
-                onActivated: {
-                    const definition = root.propertyDefinitions[currentIndex]
+                onSelected: (index) => {
+                    const definition = root.propertyDefinitions[index]
                     root.propertyKey = definition.key
                     root.propertyOperator = root.defaultPropertyOperator(definition.value_type)
                     root.propertyFilterError = ""
                 }
             }
-            ComboBox {
+            Q.Dropdown {
                 objectName: "filterPropertyOperator"
                 Layout.preferredWidth: 125
                 model: root.propertyOperators()
                 currentIndex: Math.max(0, model.indexOf(root.propertyOperator))
-                onActivated: root.propertyOperator = model[currentIndex]
+                onSelected: (index, value) => root.propertyOperator = value
             }
-            TextField {
+            Q.TextField {
                 objectName: "filterPropertyValue"
                 Layout.fillWidth: true
                 visible: root.propertyOperator !== "is_empty" && root.propertyOperator !== "is_set"
                 text: root.propertyValue
-                placeholderText: qsTr("Value")
+                placeholder: qsTr("Value")
                 Accessible.name: qsTr("Property filter value")
-                onTextEdited: root.propertyValue = text
-                onAccepted: root.applyPropertyFilter()
+                onTextEdited: (value) => {
+                    root.propertyValue = value
+                    root.propertyFilterError = ""
+                }
+                onSubmitted: root.applyPropertyFilter()
             }
-            Button {
+            Q.Button {
                 objectName: "applyPropertyFilter"
                 text: qsTr("Apply")
+                variant: "primary"
                 enabled: root.propertyKey !== ""
                     && (root.propertyOperator === "is_empty" || root.propertyOperator === "is_set"
                         || root.propertyValue.trim() !== "")
                 onClicked: root.applyPropertyFilter()
             }
-            Button {
+            Q.Button {
                 objectName: "saveAsViewFromFilters"
                 text: qsTr("Save as view")
+                variant: "secondary"
                 visible: root.propertyKey !== "" || root.activeTypes.length > 0
                     || root.activeDateFilter !== "" || root.activeSizeFilter !== ""
                 onClicked: root.propertyFilterChanged({ action: "saveAsView" })

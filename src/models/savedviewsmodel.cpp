@@ -97,7 +97,7 @@ void SavedViewsModel::reload()
     setLoading(m_pendingRequestId > 0);
 }
 
-int SavedViewsModel::saveView(const QVariantMap &view)
+int SavedViewsModel::saveView(const QVariantMap &view, bool clearModifiedOnSuccess)
 {
     if (!m_service) {
         setError(QStringLiteral("knowledge service is unavailable"));
@@ -111,7 +111,8 @@ int SavedViewsModel::saveView(const QVariantMap &view)
         outgoing.remove(QStringLiteral("presentation_json"));
     }
     const int requestId = m_service->saveView(outgoing);
-    if (requestId > 0) m_pendingOperations.insert(requestId);
+    if (requestId > 0)
+        m_pendingOperations.insert(requestId, PendingOperation{clearModifiedOnSuccess, {}});
     else setError(QStringLiteral("the saved view could not be queued"));
     return requestId;
 }
@@ -124,8 +125,7 @@ int SavedViewsModel::removeView(const QString &viewId)
     }
     const int requestId = m_service->removeView(viewId);
     if (requestId > 0) {
-        m_pendingOperations.insert(requestId);
-        if (m_activeViewId == viewId) setActiveViewId(QString());
+        m_pendingOperations.insert(requestId, PendingOperation{false, viewId});
     } else {
         setError(QStringLiteral("the saved view could not be removed"));
     }
@@ -200,12 +200,18 @@ void SavedViewsModel::handleSavedViewsReady(int requestId, const QVariantList &r
 
 void SavedViewsModel::handleOperationFinished(int requestId, bool ok, const QString &error)
 {
-    if (!m_pendingOperations.remove(requestId)) return;
+    const auto pending = m_pendingOperations.find(requestId);
+    if (pending == m_pendingOperations.end()) return;
+    const PendingOperation operation = pending.value();
+    m_pendingOperations.erase(pending);
     if (!ok) {
         setError(error.isEmpty() ? QStringLiteral("saved view operation failed") : error);
         return;
     }
-    if (m_modified) setModified(false);
+    if (operation.clearModifiedOnSuccess && m_modified) setModified(false);
+    if (!operation.clearActiveViewId.isEmpty()
+        && m_activeViewId == operation.clearActiveViewId)
+        setActiveViewId(QString());
 }
 
 void SavedViewsModel::handleSavedViewsChanged()

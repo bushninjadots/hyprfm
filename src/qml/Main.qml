@@ -4939,7 +4939,8 @@ ApplicationWindow {
         queryModel: typeof knowledgeQuery !== "undefined" ? knowledgeQuery : null
         service: typeof knowledge !== "undefined" ? knowledge : null
         currentPath: root.panePath(root.activePane)
-        currentViewType: tabModel.activeTab ? tabModel.activeTab.viewMode : "grid"
+        currentViewType: typeof knowledgeQuery !== "undefined" && knowledgeQuery
+            ? knowledgeQuery.viewType : "list"
     }
     Binding {
         contentArea.Layout.topMargin: savedViewsBar.visible ? savedViewsBar.implicitHeight : 0
@@ -4949,18 +4950,18 @@ ApplicationWindow {
         ignoreUnknownSignals: true
         function onPropertyFilterChanged(clause) {
             if (clause.action === "saveAsView") {
-                savedViewsBar.namingView = true
+                savedViewsBar.openSaveAs()
                 return
             }
             if (typeof knowledgeQuery === "undefined")
                 return
-            const current = knowledgeQuery.query || {}
+            const current = savedViewsBar.currentQuery || {}
             const clauses = Array.isArray(current.all) ? current.all.slice()
                 : Object.keys(current).some((key) => key !== "version") ? [current] : []
             clauses.push(clause)
-            knowledgeQuery.query = { version: 1, all: clauses }
+            savedViewsBar.currentQuery = { version: 1, all: clauses }
+            knowledgeQuery.query = savedViewsBar.queryForCurrentScope()
             knowledgeQuery.refresh()
-            savedViewsBar.currentQuery = knowledgeQuery.query
             savedViews.modified = true
         }
     }

@@ -1412,6 +1412,18 @@ void TestKnowledgeStore::queryFiltersPaginatesAndCounts()
     QVERIFY(result.value(QStringLiteral("error")).toString().isEmpty());
     QCOMPARE(result.value(QStringLiteral("total")).toInt(), 5);
     QCOMPARE(result.value(QStringLiteral("rows")).toList().size(), 5);
+
+    // The QML folder-scope wrapper omits an empty user query. The resulting
+    // one-clause prefix AST must return every known file in that folder.
+    const QVariantMap emptyFolderScope{{QStringLiteral("version"), 1},
+        {QStringLiteral("all"), QVariantList{QVariantMap{
+            {QStringLiteral("field"), QStringLiteral("path")},
+            {QStringLiteral("op"), QStringLiteral("prefix")},
+            {QStringLiteral("value"), dir.path() + QStringLiteral("/")}}}}};
+    result = run(emptyFolderScope, 10, 0);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(result.value(QStringLiteral("total")).toInt(), 5);
+    QCOMPARE(result.value(QStringLiteral("rows")).toList().size(), 5);
     const QVariantMap firstRow = result.value(QStringLiteral("rows")).toList().value(0).toMap();
     QCOMPARE(firstRow.value(QStringLiteral("file_id")).toString(), ids[0]);
     QCOMPARE(firstRow.value(QStringLiteral("path")).toString(),

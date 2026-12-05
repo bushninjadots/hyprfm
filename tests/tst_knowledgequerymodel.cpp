@@ -506,8 +506,16 @@ void TestKnowledgeQueryModel::savedViewsSignalPropagationAndActiveState()
     QTRY_COMPARE(model.count(), 2);
 
     model.saveView({{QStringLiteral("view_id"), id},
+                    {QStringLiteral("name"), QStringLiteral("Renamed while filters are dirty")},
+                    {QStringLiteral("view_type"), QStringLiteral("list")}}, false);
+    QTRY_COMPARE(model.data(model.index(model.rowForId(id), 0),
+                            SavedViewsModel::NameRole).toString(),
+                 QStringLiteral("Renamed while filters are dirty"));
+    QVERIFY(model.modified());
+
+    model.saveView({{QStringLiteral("view_id"), id},
                     {QStringLiteral("name"), QStringLiteral("One updated")},
-                    {QStringLiteral("view_type"), QStringLiteral("list")}});
+                    {QStringLiteral("view_type"), QStringLiteral("list")}}, true);
     QTRY_VERIFY(!model.modified());
     QTRY_COMPARE(model.data(model.index(model.rowForId(id), 0),
                             SavedViewsModel::NameRole).toString(),

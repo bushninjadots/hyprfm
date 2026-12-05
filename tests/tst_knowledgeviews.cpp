@@ -6,6 +6,9 @@
 // nothing here asserts an undo step: a bulk edit is one service request per
 // path and one "applied to N files" line.
 #include <QTest>
+#include <QAbstractListModel>
+#include <QDir>
+#include <QFileInfo>
 #include <QSignalSpy>
 #include <QTimer>
 #include <QImage>
@@ -93,11 +96,11 @@ public:
 
     bool ready() const { return m_ready; }
     QString error() const { return m_error; }
-    // Same contract as KnowledgeService::pathKeyFor: the canonical spelling.
     Q_INVOKABLE QString pathKeyFor(const QString &path) const
     {
-        const QString canonical = QFileInfo(path).canonicalFilePath();
-        return canonical.isEmpty() ? QDir::cleanPath(path) : canonical;
+        const QFileInfo info(path);
+        const QString canonical = info.canonicalFilePath();
+        return QDir::cleanPath(canonical.isEmpty() ? info.absoluteFilePath() : canonical);
     }
     void setReady(bool ready, const QString &error = {})
     {
@@ -281,6 +284,109 @@ private:
         });
         return id;
     }
+};
+
+class SavedViewsStub : public QAbstractListModel
+{
+    Q_OBJECT
+    Q_PROPERTY(int count READ count NOTIFY countChanged)
+    Q_PROPERTY(QString activeViewId READ activeViewId WRITE setActiveViewId NOTIFY activeViewIdChanged)
+    Q_PROPERTY(bool modified READ modified WRITE setModified NOTIFY modifiedChanged)
+public:
+    QList<QVariantMap> rows;
+    QString removedId;
+    int removeCalls = 0;
+    int saveCalls = 0;
+    QList<bool> saveClearModifiedFlags;
+    int nextId = 100;
+    QString active;
+    bool dirty = false;
+
+    int count() const { return rows.size(); }
+    int rowCount(const QModelIndex &parent = {}) const override
+    {
+        return parent.isValid() ? 0 : rows.size();
+    }
+    QVariant data(const QModelIndex &index, int role) const override
+    {
+        if (!index.isValid() || index.row() < 0 || index.row() >= rows.size()) return {};
+        const QVariantMap row = rows.at(index.row());
+        switch (role) {
+        case Qt::DisplayRole: return row.value("name");
+        case Qt::UserRole + 1: return row.value("view_id");
+        case Qt::UserRole + 2: return row.value("name");
+        case Qt::UserRole + 3: return row.value("view_type");
+        case Qt::UserRole + 4: return row.value("scope");
+        case Qt::UserRole + 5: return row.value("query");
+        case Qt::UserRole + 6: return row.value("presentation");
+        case Qt::UserRole + 7: return row.value("sort_order");
+        default: return {};
+        }
+    }
+    QHash<int, QByteArray> roleNames() const override
+    {
+        return {{Qt::UserRole + 1, "viewId"}, {Qt::UserRole + 2, "name"},
+                {Qt::UserRole + 3, "viewType"}, {Qt::UserRole + 4, "scope"},
+                {Qt::UserRole + 5, "query"}, {Qt::UserRole + 6, "presentation"},
+                {Qt::UserRole + 7, "sortOrder"}};
+    }
+    QString activeViewId() const { return active; }
+    void setActiveViewId(const QString &id) { if (active == id) return; active = id; emit activeViewIdChanged(); }
+    bool modified() const { return dirty; }
+    void setModified(bool value) { if (dirty == value) return; dirty = value; emit modifiedChanged(); }
+    Q_INVOKABLE QVariantMap view(int row) const { return row >= 0 && row < rows.size() ? rows.at(row) : QVariantMap{}; }
+    Q_INVOKABLE int rowForId(const QString &id) const
+    {
+        for (int i = 0; i < rows.size(); ++i)
+            if (rows.at(i).value("view_id").toString() == id) return i;
+        return -1;
+    }
+    Q_INVOKABLE int saveView(const QVariantMap &, bool clearModifiedOnSuccess = true)
+    {
+        ++saveCalls;
+        saveClearModifiedFlags.append(clearModifiedOnSuccess);
+        return ++nextId;
+    }
+    Q_INVOKABLE int removeView(const QString &id)
+    {
+        ++removeCalls;
+        removedId = id;
+        const int row = rowForId(id);
+        if (row >= 0) {
+            beginRemoveRows({}, row, row);
+            rows.removeAt(row);
+            endRemoveRows();
+            emit countChanged();
+        }
+        return ++nextId;
+    }
+    Q_INVOKABLE void reload() { ++reloadCalls; }
+    int reloadCalls = 0;
+signals:
+    void countChanged();
+    void activeViewIdChanged();
+    void modifiedChanged();
+};
+
+class QueryModelStub : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(QVariantMap query READ query WRITE setQuery NOTIFY queryChanged)
+    Q_PROPERTY(QString viewType READ viewType WRITE setViewType NOTIFY viewTypeChanged)
+public:
+    QVariantMap query() const { return m_query; }
+    void setQuery(const QVariantMap &value) { if (m_query == value) return; m_query = value; emit queryChanged(); }
+    QString viewType() const { return m_viewType; }
+    void setViewType(const QString &value) { if (m_viewType == value) return; m_viewType = value; emit viewTypeChanged(); }
+    Q_INVOKABLE void refresh() { ++refreshes; }
+    int refreshes = 0;
+signals:
+    void queryChanged();
+    void viewTypeChanged();
+    void rowInvalidated(int row);
+private:
+    QVariantMap m_query;
+    QString m_viewType = "list";
 };
 
 // QTest::keyClicks() only exists for widgets.
@@ -2543,7 +2649,7 @@ private slots:
         editor->setProperty("groupMode", QStringLiteral("any"));
         editor->setProperty("clauses", QVariantList{
             QVariantMap{{"kind", "rating"}, {"op", "gte"}, {"value", 3}},
-            QVariantMap{{"kind", "tag"}, {"op", "has_any"}, {"value", "research"}},
+            QVariantMap{{"kind", "tag"}, {"op", "has_any"}, {"value", "a, b"}},
             QVariantMap{{"kind", "property"}, {"key", "status"}, {"op", "eq"}, {"value", "ready"}}
         });
         QVariant valid;
@@ -2558,7 +2664,15 @@ private slots:
         QCOMPARE(any.size(), 3);
         QCOMPARE(any.at(0).toMap().value("field").toString(), QStringLiteral("rating"));
         QCOMPARE(any.at(1).toMap().value("field").toString(), QStringLiteral("tag"));
+        QCOMPARE(any.at(1).toMap().value("value").toList(), QVariantList({"a", "b"}));
         QCOMPARE(any.at(2).toMap().value("key").toString(), QStringLiteral("status"));
+
+        editor->setProperty("query", QVariantMap{{"version", 1}, {"all", QVariantList{
+            QVariantMap{{"field", "tag"}, {"op", "has_all"},
+                {"value", QVariantList{"a", "b"}}}
+        }}});
+        QCOMPARE(editor->property("clauses").toList().first().toMap().value("value").toString(),
+            QStringLiteral("a, b"));
 
         editor->setProperty("definitions", QVariantList{
             QVariantMap{{"key", "amount"}, {"label", "Amount"}, {"value_type", "number"}},
@@ -2587,6 +2701,156 @@ private slots:
         QVERIFY(editor->property("validationError").toString().contains(QStringLiteral("property")));
     }
 
+    void testKnowledgeQueryTypingKeepsFocus()
+    {
+        ViewHarness h;
+        QVERIFY(h.load(QStringLiteral("src/qml/knowledge/KnowledgeQueryEditor.qml"), "query"));
+        QQuickItem *editor = h.view.rootObject();
+        QVERIFY(editor);
+        editor->setProperty("query", QVariantMap{});
+        editor->setProperty("clauses", QVariantList{
+            QVariantMap{{"kind", "rating"}, {"op", "gte"}, {"value", ""}}
+        });
+        QQuickItem *field = h.item("queryValueInput_0");
+        QVERIFY(field);
+        const auto input = qobject_cast<QQuickItem *>(field->property("inputItem").value<QObject *>());
+        QVERIFY(input);
+        input->forceActiveFocus();
+        QTRY_VERIFY(input->hasActiveFocus());
+        typeText(&h.view, "12");
+        QTRY_COMPARE(field->property("text").toString(), QStringLiteral("12"));
+        QVERIFY(input->hasActiveFocus());
+
+        QVariant astValue;
+        QVERIFY(QMetaObject::invokeMethod(editor, "buildQuery", Q_RETURN_ARG(QVariant, astValue)));
+        QCOMPARE(astValue.toMap().value("all").toList().first().toMap().value("value").toInt(), 12);
+    }
+
+    void testSavedViewDeleteRequiresConfirmation()
+    {
+        ViewHarness h;
+        SavedViewsStub views;
+        views.rows << QVariantMap{{"view_id", "view-one"}, {"name", "Research"},
+            {"view_type", "board"}, {"scope", "all"}, {"query", QVariantMap{}},
+            {"presentation", QVariantMap{}}};
+        KnowledgeStub service;
+        QueryModelStub query;
+        QVERIFY(h.load(QStringLiteral("src/qml/knowledge/SavedViewsBar.qml"), "queryModel"));
+        QQuickItem *bar = h.view.rootObject();
+        bar->setProperty("viewsModel", QVariant::fromValue(static_cast<QObject *>(&views)));
+        bar->setProperty("service", QVariant::fromValue(static_cast<QObject *>(&service)));
+        bar->setProperty("queryModel", QVariant::fromValue(static_cast<QObject *>(&query)));
+        QTRY_VERIFY(bar->isVisible());
+
+        QQuickItem *chip = ViewHarness::findItem(h.view.contentItem(), QStringLiteral("savedViewChip_view-one"));
+        QVERIFY(chip);
+        chip->forceActiveFocus();
+        QTRY_VERIFY(chip->hasActiveFocus());
+        QTest::keyClick(&h.view, Qt::Key_Delete);
+        QQuickItem *dialog = ViewHarness::findItem(h.view.contentItem(),
+            QStringLiteral("confirmDeleteSavedViewDialog"));
+        QTRY_VERIFY(dialog && dialog->isVisible());
+        QCOMPARE(views.removeCalls, 0);
+
+        QQuickItem *confirm = ViewHarness::findItem(h.view.contentItem(), QStringLiteral("confirmDeleteSavedView"));
+        QVERIFY(confirm);
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, h.center(confirm));
+        QCOMPARE(views.removeCalls, 1);
+        QCOMPARE(views.removedId, QStringLiteral("view-one"));
+        QVERIFY(views.rows.isEmpty());
+    }
+
+    void testFolderSavedViewUsesCanonicalPathAndLeavesQueryUnwrapped()
+    {
+        QTemporaryDir paths;
+        QVERIFY(paths.isValid());
+        const QString realFolder = paths.filePath("real-folder");
+        QVERIFY(QDir().mkpath(realFolder));
+        const QString aliasFolder = paths.filePath("folder-alias");
+        QVERIFY(QFile::link(realFolder, aliasFolder));
+        const QString canonical = QFileInfo(aliasFolder).canonicalFilePath();
+        QVERIFY(!canonical.isEmpty());
+
+        ViewHarness h;
+        SavedViewsStub views;
+        views.rows << QVariantMap{{"view_id", "folder-view"}, {"name", "Folder board"},
+            {"view_type", "board"}, {"scope", "folder"},
+            {"query", QVariantMap{{"version", 1}, {"all", QVariantList{
+                QVariantMap{{"field", "path"}, {"op", "prefix"}, {"value", canonical + "/"}},
+                QVariantMap{{"field", "rating"}, {"op", "gte"}, {"value", 3}}
+            }}}},
+            {"presentation", QVariantMap{{"scope", "folder"}, {"scopePath", canonical}}}};
+        KnowledgeStub service;
+        QueryModelStub query;
+        QVERIFY(h.load(QStringLiteral("src/qml/knowledge/SavedViewsBar.qml"), "queryModel"));
+        QQuickItem *bar = h.view.rootObject();
+        bar->setProperty("viewsModel", QVariant::fromValue(static_cast<QObject *>(&views)));
+        bar->setProperty("service", QVariant::fromValue(static_cast<QObject *>(&service)));
+        bar->setProperty("queryModel", QVariant::fromValue(static_cast<QObject *>(&query)));
+        bar->setProperty("currentPath", aliasFolder);
+        QTRY_VERIFY(bar->isVisible());
+        QCOMPARE(service.pathKeyFor(aliasFolder), canonical);
+        QCOMPARE(service.pathKeyFor(canonical + "/"), canonical);
+        QVariant strippedValue;
+        QVERIFY(QMetaObject::invokeMethod(bar, "stripStoredScope", Q_RETURN_ARG(QVariant, strippedValue),
+            Q_ARG(QVariant, views.rows.first().value("query")), Q_ARG(QVariant, canonical)));
+        QCOMPARE(strippedValue.toMap().value("all").toList().size(), 1);
+        QVERIFY(QMetaObject::invokeMethod(bar, "activateView", Q_ARG(QVariant, 0)));
+        QCOMPARE(query.viewType(), QStringLiteral("board"));
+        QVariant snapshotValue;
+        QVERIFY(QMetaObject::invokeMethod(bar, "currentSnapshot", Q_RETURN_ARG(QVariant, snapshotValue)));
+        QCOMPARE(snapshotValue.toMap().value("view_type").toString(), QStringLiteral("board"));
+        const QVariantMap unwrapped = bar->property("currentQuery").toMap();
+        const QVariantList userClauses = unwrapped.value("all").toList();
+        QCOMPARE(userClauses.size(), 1);
+        QCOMPARE(userClauses.first().toMap().value("field").toString(), QStringLiteral("rating"));
+
+        QVariant scopedValue;
+        QVERIFY(QMetaObject::invokeMethod(bar, "queryForCurrentScope", Q_RETURN_ARG(QVariant, scopedValue)));
+        const QVariantList scopedClauses = scopedValue.toMap().value("all").toList();
+        QCOMPARE(scopedClauses.size(), 2);
+        QCOMPARE(scopedClauses.first().toMap().value("value").toString(), canonical + "/");
+
+        bar->setProperty("currentQuery", QVariantMap{});
+        QVariant emptyScopeValue;
+        QVERIFY(QMetaObject::invokeMethod(bar, "queryForCurrentScope",
+            Q_RETURN_ARG(QVariant, emptyScopeValue)));
+        QCOMPARE(emptyScopeValue.toMap().value("all").toList().size(), 1);
+
+        bar->setProperty("currentPath", realFolder);
+        QTRY_COMPARE(views.activeViewId(), QStringLiteral("folder-view"));
+        const QString otherFolder = paths.filePath("other-folder");
+        QVERIFY(QDir().mkpath(otherFolder));
+        bar->setProperty("currentPath", otherFolder);
+        QTRY_VERIFY(views.activeViewId().isEmpty());
+    }
+
+    void testSavedViewReorderPreservesModifiedState()
+    {
+        ViewHarness h;
+        SavedViewsStub views;
+        views.rows << QVariantMap{{"view_id", "first"}, {"name", "First"},
+            {"view_type", "list"}, {"scope", "all"}, {"query", QVariantMap{}},
+            {"presentation", QVariantMap{}}, {"sort_order", 0}}
+            << QVariantMap{{"view_id", "second"}, {"name", "Second"},
+                {"view_type", "board"}, {"scope", "all"}, {"query", QVariantMap{}},
+                {"presentation", QVariantMap{}}, {"sort_order", 1}};
+        KnowledgeStub service;
+        QueryModelStub query;
+        QVERIFY(h.load(QStringLiteral("src/qml/knowledge/SavedViewsBar.qml"), "queryModel"));
+        QQuickItem *bar = h.view.rootObject();
+        bar->setProperty("viewsModel", QVariant::fromValue(static_cast<QObject *>(&views)));
+        bar->setProperty("service", QVariant::fromValue(static_cast<QObject *>(&service)));
+        bar->setProperty("queryModel", QVariant::fromValue(static_cast<QObject *>(&query)));
+        views.setModified(true);
+
+        QVERIFY(QMetaObject::invokeMethod(bar, "move", Q_ARG(QVariant, QVariant(0)),
+            Q_ARG(QVariant, QVariant(1))));
+        QCOMPARE(views.saveCalls, 2);
+        QCOMPARE(views.saveClearModifiedFlags, QList<bool>({false, false}));
+        QVERIFY(views.modified());
+    }
+
     void testSavedViewsQmlPreservesRowsAndRefreshesInvalidations()
     {
         QFile bar(QStringLiteral(TEST_SOURCE_DIR "/src/qml/knowledge/SavedViewsBar.qml"));
@@ -2597,6 +2861,8 @@ private slots:
         QVERIFY(source.contains(QStringLiteral("root.queryModel.refresh()")));
         QVERIFY(source.contains(QStringLiteral("root.viewsModel.reload()")));
         QVERIFY(source.contains(QStringLiteral("shortcutMap[\"save_view\"] || \"Ctrl+Shift+S\"")));
+        QVERIFY(source.contains(QStringLiteral("Keys.onShortcutOverride")));
+        QVERIFY(source.contains(QStringLiteral("confirmDeleteSavedViewDialog")));
         QVERIFY(!source.contains(QStringLiteral("Alt+1")));
         QVERIFY(source.contains(QStringLiteral("root.revertActive()")));
 
@@ -2608,6 +2874,11 @@ private slots:
         QVERIFY(editorSource.contains(QStringLiteral("field: \"property\"")));
         QVERIFY(editorSource.contains(QStringLiteral("field: \"tag\"")));
         QVERIFY(editorSource.contains(QStringLiteral("field: \"rating\"")));
+        QVERIFY(editorSource.contains(QStringLiteral("model: clauseRows")));
+        QVERIFY(editorSource.contains(QStringLiteral("row.kind !== \"tag\"")));
+        QVERIFY(!editorSource.contains(QStringLiteral("import QtQuick.Controls")));
+
+        QVERIFY(!source.contains(QStringLiteral("import QtQuick.Controls")));
 
         QFile main(QStringLiteral(TEST_SOURCE_DIR "/src/qml/Main.qml"));
         QVERIFY(main.open(QIODevice::ReadOnly));

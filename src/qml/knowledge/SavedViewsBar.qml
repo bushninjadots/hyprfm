@@ -1,7 +1,8 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Window
 import HyprFM
+import Quill as Q
 
 Rectangle {
     id: root
@@ -19,6 +20,10 @@ Rectangle {
     property string pendingName: ""
     property string saveError: ""
     property int pendingWriteId: 0
+    property int pendingDeleteId: 0
+    property string pendingDeleteViewId: ""
+    property bool pendingDeleteWasActive: false
+    property int deleteRow: -1
     property string pendingNewViewId: ""
     property var pendingSnapshot: ({})
     property bool namingView: false
@@ -33,12 +38,30 @@ Rectangle {
             if (scoped(viewsModel.view(row))) return true
         return false
     }
-    visible: available
-    implicitHeight: visible ? Theme.compactControlSize + 12 : 0
+    visible: available || namingView || deleteDialog.visible || saveError !== ""
+    implicitHeight: available || namingView || deleteDialog.visible || saveError !== ""
+        ? Theme.compactControlSize + 12 : 0
     color: Theme.mantle
 
     onCurrentPathChanged: {
-        if (viewsModel && viewsModel.activeViewId && savedSnapshot.scope === "folder" && queryModel) {
+        if (!viewsModel || !viewsModel.activeViewId || savedSnapshot.scope !== "folder")
+            return
+        const savedPath = root.pathKey(savedSnapshot.presentation.scopePath || "")
+        const currentPath = root.pathKey(root.currentPath)
+        if (!savedPath || savedPath !== currentPath) {
+            viewsModel.activeViewId = ""
+            viewsModel.modified = false
+            root.currentQuery = {}
+            root.currentPresentation = ({})
+            root.savedSnapshot = ({})
+            if (queryModel) {
+                queryModel.viewType = "list"
+                queryModel.query = ({})
+                queryModel.refresh()
+            }
+            return
+        }
+        if (queryModel) {
             queryModel.query = queryForCurrentScope()
             queryModel.refresh()
         }
@@ -47,8 +70,52 @@ Rectangle {
     function scoped(row) {
         return row.scope === "all"
             || (row.scope === "folder" && row.presentation
-                && String(row.presentation.scopePath || "").replace(/\/$/, "")
-                    === String(root.currentPath || "").replace(/\/$/, ""))
+                && root.pathKey(row.presentation.scopePath || "") === root.pathKey(root.currentPath))
+    }
+
+    function pathKey(path) {
+        const value = String(path || "")
+        if (!value)
+            return ""
+        return root.service && typeof root.service.pathKeyFor === "function"
+            ? root.service.pathKeyFor(value) || value : value.replace(/\/+$/, "")
+    }
+
+    function hasQueryClauses(query) {
+        if (!query || typeof query !== "object")
+            return false
+        if (query.field)
+            return true
+        if (root.isList(query.all))
+            return query.all.length > 0
+        if (root.isList(query.any))
+            return query.any.length > 0
+        return Object.keys(query).some((key) => key !== "version")
+    }
+
+    function isList(value) {
+        return value !== null && value !== undefined && typeof value !== "string"
+            && typeof value.length === "number"
+    }
+
+    function stripStoredScope(query, scopePath) {
+        if (!query || !root.isList(query.all) || !scopePath)
+            return query || ({})
+        const expected = root.pathKey(scopePath) + "/"
+        const remaining = []
+        for (let i = 0; i < query.all.length; ++i) {
+            const node = query.all[i]
+            if (!node || node.field !== "path" || node.op !== "prefix")
+                remaining.push(node)
+            else {
+                const value = String(node.value || "")
+                if (root.pathKey(value.replace(/\/+$/, "")) + "/" !== expected)
+                    remaining.push(node)
+            }
+        }
+        if (remaining.length === query.all.length)
+            return query
+        return remaining.length ? Object.assign({}, query, { all: remaining }) : ({})
     }
 
     function activateView(row) {
@@ -57,12 +124,12 @@ Rectangle {
         const fullView = viewsModel.view(row)
         viewsModel.activeViewId = fullView.view_id || ""
         viewsModel.modified = false
-        root.currentQuery = fullView.query || {}
-        root.currentViewType = fullView.view_type || "list"
+        root.currentQuery = stripStoredScope(fullView.query || {},
+            (fullView.presentation || {}).scopePath || "")
         root.currentPresentation = fullView.presentation || {}
         root.scopeChoice = fullView.scope || root.currentPresentation.scope || "all"
         root.savedSnapshot = {
-            query: fullView.query || {},
+            query: root.currentQuery,
             view_type: fullView.view_type || "list",
             presentation: fullView.presentation || {},
             scope: fullView.scope || (fullView.presentation || {}).scope || "all"
@@ -76,9 +143,9 @@ Rectangle {
     }
 
     function currentSnapshot() {
-        const supportedTypes = ["board", "calendar", "gallery"]
-        const viewType = supportedTypes.indexOf(root.currentViewType) >= 0
-            ? root.currentViewType : "list"
+        const modelViewType = root.queryModel ? root.queryModel.viewType : root.currentViewType
+        const supportedTypes = ["list", "board", "calendar", "gallery"]
+        const viewType = supportedTypes.indexOf(modelViewType) >= 0 ? modelViewType : "list"
         return {
             query: root.currentQuery || {},
             view_type: viewType,
@@ -101,7 +168,7 @@ Rectangle {
         fullView.query = snapshot.query
         fullView.view_type = snapshot.view_type
         fullView.presentation = Object.assign({}, fullView.presentation || {}, snapshot.presentation,
-            { scope: snapshot.scope, scopePath: root.currentPath })
+            { scope: snapshot.scope, scopePath: root.pathKey(root.currentPath) })
         const requestId = viewsModel.saveView(fullView)
         if (requestId <= 0)
             return
@@ -123,7 +190,7 @@ Rectangle {
         snapshot.name = name
         snapshot.view_id = newViewId()
         snapshot.presentation = Object.assign({}, snapshot.presentation,
-            { scope: snapshot.scope, scopePath: root.currentPath })
+            { scope: snapshot.scope, scopePath: root.pathKey(root.currentPath) })
         const requestId = viewsModel.saveView(snapshot)
         if (requestId <= 0)
             return
@@ -139,6 +206,11 @@ Rectangle {
         pendingName = ""
     }
 
+    function openSaveAs() {
+        root.namingView = true
+        saveDialog.open()
+    }
+
     function newViewId() {
         // Qt's QML global has no createUuid() method; use a v4-shaped random id.
         return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function(token) {
@@ -151,11 +223,10 @@ Rectangle {
         if (!root.savedSnapshot || !root.savedSnapshot.query)
             return
         root.currentQuery = root.savedSnapshot.query
-        root.currentViewType = root.savedSnapshot.view_type
         root.currentPresentation = root.savedSnapshot.presentation
         root.scopeChoice = root.savedSnapshot.scope || "all"
         if (root.queryModel) {
-            root.queryModel.viewType = root.currentViewType
+            root.queryModel.viewType = root.savedSnapshot.view_type
             root.queryModel.query = root.queryForCurrentScope()
             root.queryModel.refresh()
         }
@@ -167,15 +238,30 @@ Rectangle {
         const query = root.currentQuery || {}
         if (root.scopeChoice !== "folder" || !root.currentPath)
             return query
-        const prefix = root.currentPath.endsWith("/") ? root.currentPath : root.currentPath + "/"
-        return { version: 1, all: [{ field: "path", op: "prefix", value: prefix }, query] }
+        const folder = root.pathKey(root.currentPath)
+        const prefix = folder.endsWith("/") ? folder : folder + "/"
+        const clauses = [{ field: "path", op: "prefix", value: prefix }]
+        if (root.hasQueryClauses(query))
+            clauses.push(query)
+        return { version: 1, all: clauses }
     }
 
     function removeAt(row) {
         if (!viewsModel || row < 0 || row >= viewsModel.count)
             return
-        const fullView = viewsModel.view(row)
-        viewsModel.removeView(fullView.view_id)
+        deleteRow = row
+        deleteDialog.open()
+    }
+
+    function confirmDelete() {
+        if (!viewsModel || deleteRow < 0 || deleteRow >= viewsModel.count)
+            return
+        const fullView = viewsModel.view(deleteRow)
+        pendingDeleteWasActive = viewsModel.activeViewId === fullView.view_id
+        pendingDeleteId = viewsModel.removeView(fullView.view_id)
+        if (pendingDeleteId > 0)
+            pendingDeleteViewId = fullView.view_id
+        deleteRow = -1
     }
 
     function move(row, delta) {
@@ -190,14 +276,34 @@ Rectangle {
         source.sort_order = Number(destination.sort_order || target)
         destination.sort_order = sourceOrder
         // Both saves use complete records, retaining presentation_json fields.
-        viewsModel.saveView(source)
-        viewsModel.saveView(destination)
+        root.saveNonActive(source)
+        root.saveNonActive(destination)
         viewsModel.reload()
+    }
+
+    function saveNonActive(view) {
+        if (viewsModel)
+            viewsModel.saveView(view, false)
     }
 
     Connections {
         target: root.service
         function onOperationFinished(requestId, ok, error) {
+            if (requestId === root.pendingDeleteId) {
+                if (!ok) {
+                    root.saveError = error || qsTr("The saved view could not be deleted.")
+                } else if (root.pendingDeleteWasActive) {
+                    if (root.queryModel) {
+                        root.queryModel.query = ({})
+                        root.queryModel.viewType = "list"
+                        root.queryModel.refresh()
+                    }
+                }
+                root.pendingDeleteId = 0
+                root.pendingDeleteViewId = ""
+                root.pendingDeleteWasActive = false
+                return
+            }
             if (requestId !== root.pendingWriteId)
                 return
             if (ok) {
@@ -223,6 +329,7 @@ Rectangle {
     }
     Connections {
         target: root.queryModel
+        ignoreUnknownSignals: true
         function onRowInvalidated() {
             if (root.queryModel)
                 root.queryModel.refresh()
@@ -253,6 +360,7 @@ Rectangle {
                 Accessible.role: Accessible.Button
                 Accessible.name: name + (selected ? qsTr(", active view") : "")
                 activeFocusOnTab: applies
+                objectName: "savedViewChip_" + viewId
 
                 Rectangle {
                     id: chipButton
@@ -295,6 +403,14 @@ Rectangle {
                         }
                     }
                 }
+                Keys.priority: Keys.BeforeItem
+                Keys.onShortcutOverride: (event) => {
+                    const alt = (event.modifiers & Qt.AltModifier) !== 0
+                    if (event.key === Qt.Key_Delete || event.key === Qt.Key_F2
+                            || event.key === Qt.Key_Space
+                            || alt && (event.key === Qt.Key_Left || event.key === Qt.Key_Right))
+                        event.accepted = true
+                }
                 Keys.onReturnPressed: root.activateView(index)
                 Keys.onSpacePressed: root.activateView(index)
                 Keys.onDeletePressed: root.removeAt(index)
@@ -313,16 +429,16 @@ Rectangle {
             }
         }
 
-        Rectangle { Layout.fillHeight: true; width: 1; color: Theme.overlay; visible: root.available }
-        ComboBox {
+        Rectangle { Layout.fillHeight: true; Layout.preferredWidth: 1; color: Theme.overlay; visible: root.available }
+        Q.Dropdown {
             id: scopePicker
             objectName: "savedViewScope"
             Layout.preferredWidth: 105
             Layout.preferredHeight: Theme.compactControlSize
             model: [qsTr("This folder"), qsTr("Everywhere")]
             currentIndex: root.scopeChoice === "all" ? 1 : 0
-            onActivated: {
-                root.scopeChoice = currentIndex === 1 ? "all" : "folder"
+            onSelected: (scopeIndex) => {
+                root.scopeChoice = scopeIndex === 1 ? "all" : "folder"
                 if (root.viewsModel && root.viewsModel.activeViewId) {
                     root.viewsModel.modified = true
                     if (root.queryModel) {
@@ -348,111 +464,193 @@ Rectangle {
             elide: Text.ElideRight
             Accessible.role: Accessible.AlertMessage
         }
-        Button {
+        Q.Button {
             visible: root.viewsModel && root.viewsModel.modified && root.viewsModel.activeViewId !== ""
             text: qsTr("Save")
+            variant: "primary"
             onClicked: root.saveActive()
         }
-        Button {
+        Q.Button {
             objectName: "saveViewAsButton"
             text: qsTr("Save as…")
-            onClicked: root.namingView = true
+            variant: "secondary"
+            onClicked: root.openSaveAs()
         }
-        Button {
+        Q.Button {
             text: qsTr("Revert")
+            variant: "ghost"
             visible: root.viewsModel && root.viewsModel.modified
             onClicked: root.revertActive()
         }
-        Button {
+        Q.Button {
             objectName: "editViewFiltersButton"
             text: qsTr("Filters")
+            variant: "secondary"
             onClicked: queryEditor.open()
         }
-        Button {
+        Q.Button {
             objectName: "saveViewShortcutButton"
-            text: "+"
+            text: qsTr("Save view")
+            variant: "ghost"
             Accessible.name: qsTr("Save current view")
-            onClicked: root.namingView = true
+            onClicked: root.openSaveAs()
         }
     }
 
-    Dialog {
+    Q.Dialog {
         id: queryEditor
         objectName: "knowledgeQueryDialog"
-        modal: true
+        parent: root.Window.window ? root.Window.window.contentItem : root
+        anchors.fill: parent
+        z: 10000
         title: qsTr("Edit view filters")
-        standardButtons: Dialog.Save | Dialog.Cancel
-        width: Math.min(640, Math.max(320, root.width - 48))
-        contentItem: KnowledgeQueryEditor {
-            id: editor
-            objectName: "knowledgeQueryEditor"
-            service: root.service
-            query: root.currentQuery
-        }
-        onAccepted: {
-            if (!editor.validate())
-            {
-                Qt.callLater(() => queryEditor.open())
-                return
+        dialogWidth: Math.min(640, Math.max(360,
+            root.Window.window ? root.Window.window.width - 48 : root.width))
+        ColumnLayout {
+            Layout.fillWidth: true
+            KnowledgeQueryEditor {
+                id: editor
+                objectName: "knowledgeQueryEditor"
+                Layout.fillWidth: true
+                service: root.service
+                query: root.currentQuery
             }
-            root.currentQuery = editor.buildQuery()
-            root.validationRequested()
-            if (root.queryModel) {
-                root.queryModel.query = root.queryForCurrentScope()
-                root.queryModel.refresh()
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                Q.Button { text: qsTr("Cancel"); variant: "ghost"; onClicked: queryEditor.reject() }
+                Q.Button {
+                    text: qsTr("Apply filters")
+                    variant: "primary"
+                    onClicked: {
+                        if (!editor.validate()) {
+                            root.validationRequested()
+                            return
+                        }
+                        root.currentQuery = editor.buildQuery()
+                        if (root.queryModel) {
+                            root.queryModel.query = root.queryForCurrentScope()
+                            root.queryModel.refresh()
+                        }
+                        if (root.viewsModel)
+                            root.viewsModel.modified = true
+                        queryEditor.accept()
+                    }
+                }
             }
-            if (root.viewsModel)
-                root.viewsModel.modified = true
         }
     }
 
-    Dialog {
+    Q.Dialog {
         id: saveDialog
-        visible: root.namingView
-        modal: true
+        objectName: "saveViewDialog"
+        parent: root.Window.window ? root.Window.window.contentItem : root
+        anchors.fill: parent
+        z: 10001
         title: qsTr("Save view")
-        standardButtons: Dialog.Save | Dialog.Cancel
-        onOpened: viewName.forceActiveFocus()
+        dialogWidth: Math.min(440, Math.max(320,
+            root.Window.window ? root.Window.window.width - 48 : root.width))
+        onOpened: viewName.inputItem.forceActiveFocus()
         onAccepted: root.saveAsNew()
         onRejected: root.namingView = false
-        contentItem: TextField {
-            id: viewName
-            objectName: "savedViewName"
-            text: root.pendingName
-            placeholderText: qsTr("View name")
-            Accessible.name: qsTr("Saved view name")
-            onTextChanged: root.pendingName = text
-            onAccepted: saveDialog.accept()
+        ColumnLayout {
+            Layout.fillWidth: true
+            Q.TextField {
+                id: viewName
+                objectName: "savedViewName"
+                text: root.pendingName
+                placeholder: qsTr("View name")
+                Accessible.name: qsTr("Saved view name")
+                onTextEdited: (value) => root.pendingName = value
+                onSubmitted: saveDialog.accept()
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                Q.Button { text: qsTr("Cancel"); variant: "ghost"; onClicked: saveDialog.reject() }
+                Q.Button {
+                    text: qsTr("Save")
+                    variant: "primary"
+                    enabled: root.pendingName.trim() !== ""
+                    onClicked: saveDialog.accept()
+                }
+            }
         }
     }
 
-    Dialog {
+    Q.Dialog {
         id: renameDialog
+        objectName: "renameViewDialog"
+        parent: root.Window.window ? root.Window.window.contentItem : root
+        anchors.fill: parent
+        z: 10002
         property int row: -1
         function openFor(index) {
             row = index
             renameName.text = root.viewsModel.view(index).name || ""
             open()
         }
-        modal: true
         title: qsTr("Rename view")
-        standardButtons: Dialog.Save | Dialog.Cancel
         onAccepted: {
             if (row < 0 || !root.viewsModel) return
             const fullView = root.viewsModel.view(row)
             fullView.name = renameName.text.trim()
-            if (fullView.name) root.viewsModel.saveView(fullView)
+            if (fullView.name) root.saveNonActive(fullView)
         }
-        contentItem: TextField { id: renameName; Accessible.name: qsTr("New view name") }
+        ColumnLayout {
+            Layout.fillWidth: true
+            Q.TextField {
+                id: renameName
+                objectName: "renameViewName"
+                placeholder: qsTr("New view name")
+                Accessible.name: qsTr("New view name")
+                onSubmitted: renameDialog.accept()
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                Q.Button { text: qsTr("Cancel"); variant: "ghost"; onClicked: renameDialog.reject() }
+                Q.Button { text: qsTr("Rename"); variant: "primary"; onClicked: renameDialog.accept() }
+            }
+        }
+    }
+
+    Q.Dialog {
+        id: deleteDialog
+        objectName: "confirmDeleteSavedViewDialog"
+        parent: root.Window.window ? root.Window.window.contentItem : root
+        anchors.fill: parent
+        z: 10003
+        title: qsTr("Delete saved view?")
+        closeOnOverlayPress: false
+        ColumnLayout {
+            Layout.fillWidth: true
+            Text {
+                Layout.fillWidth: true
+                text: root.deleteRow >= 0 && root.viewsModel
+                    ? qsTr("Delete ‘%1’? This cannot be undone.").arg(root.viewsModel.view(root.deleteRow).name)
+                    : qsTr("Delete this saved view? This cannot be undone.")
+                color: Q.Theme.textPrimary
+                wrapMode: Text.Wrap
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                Q.Button { text: qsTr("Cancel"); variant: "ghost"; onClicked: deleteDialog.reject() }
+                Q.Button {
+                    objectName: "confirmDeleteSavedView"
+                    text: qsTr("Delete")
+                    variant: "danger"
+                    onClicked: deleteDialog.accept()
+                }
+            }
+        }
+        onAccepted: root.confirmDelete()
     }
 
     Shortcut {
         sequence: config.shortcutMap["save_view"] || "Ctrl+Shift+S"
         onActivated: {
-            if (root.viewsModel && root.viewsModel.activeViewId)
+        if (root.viewsModel && root.viewsModel.activeViewId)
                 root.saveActive()
             else
-                root.namingView = true
+                root.openSaveAs()
         }
     }
 }

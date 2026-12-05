@@ -48,7 +48,7 @@ public:
     void setModified(bool modified);
 
     Q_INVOKABLE void reload();
-    Q_INVOKABLE int saveView(const QVariantMap &view);
+    Q_INVOKABLE int saveView(const QVariantMap &view, bool clearModifiedOnSuccess = true);
     Q_INVOKABLE int removeView(const QString &viewId);
     Q_INVOKABLE QVariantMap view(int row) const;
     Q_INVOKABLE int rowForId(const QString &viewId) const;
@@ -61,6 +61,11 @@ signals:
     void modifiedChanged();
 
 private:
+    struct PendingOperation {
+        bool clearModifiedOnSuccess = false;
+        QString clearActiveViewId;
+    };
+
     static QVariantMap presentationFromView(const QVariantMap &view);
     void setError(const QString &error);
     void setLoading(bool loading);
@@ -75,5 +80,5 @@ private:
     bool m_modified = false;
     bool m_loading = false;
     int m_pendingRequestId = 0;
-    QSet<int> m_pendingOperations;
+    QHash<int, PendingOperation> m_pendingOperations;
 };
