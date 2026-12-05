@@ -95,14 +95,17 @@ private slots:
     void testRatingColumnSortUsesCachedKnowledge()
     {
         TestDir dir;
-        const QString lowPath = dir.createFile("a-low.txt", "low");
-        const QString highPath = dir.createFile("z-high.txt", "high");
+        // Names and ratings deliberately cross: ascending rating must put
+        // z.txt first, which is the reverse of name order. A test with
+        // a-low/1 and z-high/5 would pass even if rating sorting were gone.
+        const QString highPath = dir.createFile("a.txt", "high");
+        const QString lowPath = dir.createFile("z.txt", "low");
         QTemporaryDir databaseDir;
         KnowledgeService service(databaseDir.filePath(QStringLiteral("knowledge.sqlite")));
         QTRY_VERIFY(service.ready());
         QSignalSpy finished(&service, &KnowledgeService::operationFinished);
-        service.setRating(lowPath, 1);
         service.setRating(highPath, 5);
+        service.setRating(lowPath, 1);
         QTRY_COMPARE(finished.count(), 2);
         QVERIFY(finished.at(0).at(1).toBool());
         QVERIFY(finished.at(1).at(1).toBool());
@@ -113,12 +116,65 @@ private slots:
         model.setRootPath(dir.path());
         model.sortByColumn(QStringLiteral("rating"), true);
         QTRY_COMPARE(model.data(model.index(0), FileSystemModel::RatingRole).toInt(), 1);
-        QTRY_COMPARE(model.fileName(0), QStringLiteral("a-low.txt"));
-        QCOMPARE(model.fileName(1), QStringLiteral("z-high.txt"));
+        QTRY_COMPARE(model.fileName(0), QStringLiteral("z.txt"));
+        QCOMPARE(model.fileName(1), QStringLiteral("a.txt"));
 
         model.sortByColumn(QStringLiteral("rating"), false);
-        QTRY_COMPARE(model.fileName(0), QStringLiteral("z-high.txt"));
+        QTRY_COMPARE(model.fileName(0), QStringLiteral("a.txt"));
         QCOMPARE(model.data(model.index(0), FileSystemModel::RatingRole).toInt(), 5);
+    }
+
+    // The brief's hidden-row case: a folder row exists in the listing but its
+    // knowledge role was never read, so it must not be queried just because
+    // the model scans or role-reads a sibling. It is requested only when the
+    // viewport actually demands it.
+    void testHiddenFolderRowIsNotQueriedUntilDemanded()
+    {
+        TestDir dir;
+        const QString filePath = dir.createFile("a.txt", "visible");
+        const QString hiddenPath = dir.createDir(".secret");
+        QTemporaryDir databaseDir;
+        KnowledgeService service(databaseDir.filePath(QStringLiteral("knowledge.sqlite")));
+        QTRY_VERIFY(service.ready());
+        QSignalSpy finished(&service, &KnowledgeService::operationFinished);
+        service.setRating(filePath, 3);
+        QTRY_COMPARE(finished.count(), 1);
+        QVERIFY(finished.first().at(1).toBool());
+
+        FileSystemModel model;
+        model.setSynchronousReload(true);
+        model.setKnowledgeService(&service);
+        model.setShowHidden(true);
+        model.setRootPath(dir.path());
+        QCOMPARE(model.rowCount(), 2);
+
+        int fileRow = -1;
+        int hiddenRow = -1;
+        for (int row = 0; row < model.rowCount(); ++row) {
+            if (model.fileName(row) == QStringLiteral("a.txt"))
+                fileRow = row;
+            else if (model.fileName(row) == QStringLiteral(".secret"))
+                hiddenRow = row;
+        }
+        QVERIFY(fileRow >= 0);
+        QVERIFY(hiddenRow >= 0);
+
+        QSignalSpy batches(&service, &KnowledgeService::knowledgeBatchReady);
+        // Reading one row's knowledge must not fan out to the folder row.
+        model.data(model.index(fileRow), FileSystemModel::RatingRole);
+        QTRY_COMPARE(batches.count(), 1);
+        const QVariantList firstRows = batches.first().at(1).toList();
+        QCOMPARE(firstRows.size(), 1);
+        QCOMPARE(firstRows.first().toMap().value(QStringLiteral("path")).toString(), filePath);
+        QTest::qWait(250);
+        QCOMPARE(batches.count(), 1);
+
+        // Demand it through the viewport range instead.
+        model.setVisibleRowRange(hiddenRow, 1);
+        QTRY_COMPARE(batches.count(), 2);
+        const QVariantList hiddenRows = batches.last().at(1).toList();
+        QCOMPARE(hiddenRows.size(), 1);
+        QCOMPARE(hiddenRows.first().toMap().value(QStringLiteral("path")).toString(), hiddenPath);
     }
 
     void testFolderItemCountsArriveAsynchronously()

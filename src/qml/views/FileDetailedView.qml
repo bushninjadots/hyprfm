@@ -27,14 +27,16 @@ FocusScope {
         // handler short-circuits until the user clicks something.
         if (listView) listView.interactive = true
         Qt.callLater(refreshFolderItemCounts)
+        Qt.callLater(refreshKnowledgeForViewport)
     }
+    // Search mode swaps in a proxy without the knowledge cache; returning to
+    // the directory swaps the model back while the view stays visible.
+    onViewModelChanged: Qt.callLater(refreshKnowledgeForViewport)
+    onRowHeightChanged: Qt.callLater(refreshKnowledgeForViewport)
     onVisibleChanged: {
         if (visible) {
             Qt.callLater(refreshFolderItemCounts)
-            Qt.callLater(function() {
-                if (root.viewModel && root.viewModel.refreshKnowledgeForVisibleRows)
-                    root.viewModel.refreshKnowledgeForVisibleRows()
-            })
+            Qt.callLater(refreshKnowledgeForViewport)
         } else {
             folderItemCounts = ({})
         }
@@ -97,6 +99,34 @@ FocusScope {
             folderCountRequest = viewModel.requestFolderItemCounts(paths)
         else
             folderItemCounts = viewModel.folderItemCounts(paths)
+    }
+
+    // Knowledge summaries are only meaningful for the directory model. Search
+    // results and recents use their own models and deliberately have no
+    // knowledge cache, so the call is a no-op there instead of an error.
+    function knowledgeViewportModel() {
+        var m = root.viewModel
+        if (m && m.setVisibleRowRange && m.refreshKnowledgeForVisibleRows)
+            return m
+        return null
+    }
+
+    // Tell the model exactly which rows are on screen. The old call guessed
+    // from the last role reads, which missed rows and could not work for a
+    // freshly shown viewport.
+    function refreshKnowledgeForViewport() {
+        if (!root.visible || !listView || listView.count <= 0)
+            return
+        var m = knowledgeViewportModel()
+        if (!m)
+            return
+        var first = Math.max(0, Math.floor(listView.contentY / root.rowHeight))
+        var last = Math.min(listView.count - 1,
+            Math.ceil((listView.contentY + listView.height) / root.rowHeight))
+        if (last < first)
+            return
+        m.setVisibleRowRange(first, last - first + 1)
+        m.refreshKnowledgeForVisibleRows()
     }
 
     signal fileActivated(string filePath, bool isDirectory)
@@ -918,8 +948,14 @@ FocusScope {
             reuseItems: true
             cacheBuffer: 512
 
-            onCountChanged: Qt.callLater(root.refreshFolderItemCounts)
-            onMovementEnded: Qt.callLater(root.refreshFolderItemCounts)
+            onCountChanged: {
+                Qt.callLater(root.refreshFolderItemCounts)
+                Qt.callLater(root.refreshKnowledgeForViewport)
+            }
+            onMovementEnded: {
+                Qt.callLater(root.refreshFolderItemCounts)
+                Qt.callLater(root.refreshKnowledgeForViewport)
+            }
 
             focus: visible
             keyNavigationEnabled: false

@@ -118,6 +118,11 @@ public:
     void setGitStatusService(GitStatusService *service);
     void setKnowledgeService(KnowledgeService *service);
     Q_INVOKABLE void refreshKnowledgeForVisibleRows();
+    // Bounded demand for the knowledge cache. Views report the rows they
+    // actually show so refreshes cover that page instead of guessing from the
+    // last role reads. A non-positive count clears the range and restores the
+    // recent-role-read fallback used when no viewport information exists.
+    Q_INVOKABLE void setVisibleRowRange(int firstRow, int rowCount);
 
     qint64 diskFree() const;
     qint64 diskTotal() const;
@@ -267,15 +272,24 @@ private:
     void queueKnowledgePath(const QString &path);
     void dispatchKnowledgeRequest();
     void requestAllKnowledgeForSort();
+    void scheduleKnowledgeSort();
+    void storeKnowledgeSummary(const QString &key, const QVariantMap &summary);
+    void removeKnowledgeSummary(const QString &key);
     void sortEntriesByRating(QList<Entry> *entries) const;
     void sortCurrentRowsByRating();
 
     QPointer<QObject> m_knowledgeService;
     QTimer m_knowledgeDebounce;
+    QTimer m_knowledgeSortDebounce;
     QHash<QString, QVariantMap> m_knowledgeCache;
+    // Insertion order of m_knowledgeCache, used to evict the oldest summaries
+    // once the per-directory budget is exceeded.
+    QStringList m_knowledgeCacheOrder;
     QHash<QString, QString> m_knowledgePathKeys;
     QHash<QString, QString> m_knowledgePendingPaths;
     QStringList m_knowledgeLatestPaths;
     QStringList m_knowledgeRecentPaths;
     int m_knowledgeLatestRequestId = -1;
+    int m_visibleRowFirst = -1;
+    int m_visibleRowCount = 0;
 };
