@@ -66,6 +66,7 @@ private slots:
 
 private:
     int enqueue(int operation, QVariantMap payload);
+    int enqueuePathOperation(int operation, QVariantMap payload, const QStringList &paths);
     int nextRequestId();
 
     QThread *m_thread = nullptr;

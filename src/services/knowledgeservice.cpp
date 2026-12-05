@@ -4,6 +4,7 @@
 
 #include <QMetaObject>
 #include <QStandardPaths>
+#include <QUrl>
 #include <QThread>
 #include <QVariantList>
 
@@ -28,6 +29,13 @@ QString defaultDatabasePath()
 {
     return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
         + QStringLiteral("/knowledge.sqlite");
+}
+
+bool isLocalAbsoluteFilePath(const QString &path)
+{
+    if (!path.startsWith(QLatin1Char('/'))) return false;
+    const QUrl url(path, QUrl::TolerantMode);
+    return url.scheme().isEmpty() && url.host().isEmpty();
 }
 
 } // namespace
@@ -263,19 +271,33 @@ int KnowledgeService::enqueue(int operation, QVariantMap payload)
     return id;
 }
 
+int KnowledgeService::enqueuePathOperation(int operation, QVariantMap payload, const QStringList &paths)
+{
+    for (const QString &path : paths) {
+        if (isLocalAbsoluteFilePath(path)) continue;
+
+        const int id = nextRequestId();
+        QMetaObject::invokeMethod(this, [this, id] {
+            emit operationFinished(id, false, QStringLiteral("read-only path"));
+        }, Qt::QueuedConnection);
+        return id;
+    }
+    return enqueue(operation, std::move(payload));
+}
+
 int KnowledgeService::setRating(const QString &path, int rating)
 {
-    return enqueue(SetRating, {{QStringLiteral("path"), path}, {QStringLiteral("rating"), rating}});
+    return enqueuePathOperation(SetRating, {{QStringLiteral("path"), path}, {QStringLiteral("rating"), rating}}, {path});
 }
 
 int KnowledgeService::addTag(const QString &path, const QString &tag, int slot)
 {
-    return enqueue(AddTag, {{QStringLiteral("path"), path}, {QStringLiteral("tag"), tag}, {QStringLiteral("slot"), slot}});
+    return enqueuePathOperation(AddTag, {{QStringLiteral("path"), path}, {QStringLiteral("tag"), tag}, {QStringLiteral("slot"), slot}}, {path});
 }
 
 int KnowledgeService::removeTag(const QString &path, const QString &tag)
 {
-    return enqueue(RemoveTag, {{QStringLiteral("path"), path}, {QStringLiteral("tag"), tag}});
+    return enqueuePathOperation(RemoveTag, {{QStringLiteral("path"), path}, {QStringLiteral("tag"), tag}}, {path});
 }
 
 int KnowledgeService::setTagColor(const QString &tag, int slot)
@@ -292,12 +314,12 @@ int KnowledgeService::defineProperty(const QString &key, const QString &label,
 
 int KnowledgeService::setValue(const QString &path, const QString &key, const QVariant &value)
 {
-    return enqueue(SetValue, {{QStringLiteral("path"), path}, {QStringLiteral("key"), key}, {QStringLiteral("value"), value}});
+    return enqueuePathOperation(SetValue, {{QStringLiteral("path"), path}, {QStringLiteral("key"), key}, {QStringLiteral("value"), value}}, {path});
 }
 
 int KnowledgeService::savePage(const QString &path, const QString &markdown)
 {
-    return enqueue(SavePage, {{QStringLiteral("path"), path}, {QStringLiteral("markdown"), markdown}});
+    return enqueuePathOperation(SavePage, {{QStringLiteral("path"), path}, {QStringLiteral("markdown"), markdown}}, {path});
 }
 
 int KnowledgeService::saveView(const QVariantMap &view)
@@ -307,7 +329,9 @@ int KnowledgeService::saveView(const QVariantMap &view)
 
 int KnowledgeService::relinkFile(const QString &oldPath, const QString &newPath)
 {
-    return enqueue(RelinkFile, {{QStringLiteral("oldPath"), oldPath}, {QStringLiteral("newPath"), newPath}});
+    return enqueuePathOperation(RelinkFile,
+                                {{QStringLiteral("oldPath"), oldPath}, {QStringLiteral("newPath"), newPath}},
+                                {oldPath, newPath});
 }
 
 int KnowledgeService::requestKnowledge(const QStringList &paths)

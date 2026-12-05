@@ -22,6 +22,7 @@ private slots:
     void slowRequestDoesNotConsumeAnotherResult();
     void openFailureIsFailSoft();
     void errorsReturnOnGuiThread();
+    void pathMutatorsRejectUrlSchemesWithoutCreatingRows();
     void propertyDefinitionsRemainAvailableAfterRestart();
 };
 
@@ -169,6 +170,77 @@ void TestKnowledgeService::errorsReturnOnGuiThread()
     QCOMPARE(finished.first().at(0).toInt(), id);
     QVERIFY(!finished.first().at(1).toBool());
     QVERIFY(finished.first().at(2).toString().contains("rating", Qt::CaseInsensitive));
+}
+
+void TestKnowledgeService::pathMutatorsRejectUrlSchemesWithoutCreatingRows()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString dbPath = dir.filePath("knowledge.sqlite");
+    KnowledgeService service(dbPath);
+    QTRY_VERIFY(service.ready());
+    QSignalSpy finished(&service, &KnowledgeService::operationFinished);
+    QVERIFY(finished.isValid());
+
+    std::atomic<QThread *> deliveryThread{nullptr};
+    connect(&service, &KnowledgeService::operationFinished, this,
+            [&deliveryThread](int, bool, const QString &) {
+                deliveryThread.store(QThread::currentThread(), std::memory_order_release);
+            }, Qt::DirectConnection);
+
+    const QString localPath = dir.filePath("local.txt");
+    const QStringList invalidPaths{
+        QStringLiteral("remote://server/item"),
+        QStringLiteral("trash://item"),
+        QStringLiteral("sftp://server/item"),
+        QStringLiteral("smb://server/share/item"),
+        QStringLiteral("mtp://device/item"),
+        QStringLiteral("archive://item"),
+        QStringLiteral("custom-scheme://item"),
+        QStringLiteral("relative/item"),
+    };
+    QList<int> requestIds;
+    for (const QString &path : invalidPaths) {
+        requestIds.append(service.setRating(path, 3));
+        requestIds.append(service.addTag(path, QStringLiteral("tag")));
+        requestIds.append(service.removeTag(path, QStringLiteral("tag")));
+        requestIds.append(service.setValue(path, QStringLiteral("key"), QStringLiteral("value")));
+        requestIds.append(service.savePage(path, QStringLiteral("page")));
+        requestIds.append(service.relinkFile(path, localPath));
+        requestIds.append(service.relinkFile(localPath, path));
+    }
+
+    QTRY_COMPARE(finished.count(), requestIds.size());
+    QCOMPARE(deliveryThread.load(std::memory_order_acquire), qApp->thread());
+    for (int i = 0; i < requestIds.size(); ++i) {
+        QCOMPARE(finished.at(i).at(0).toInt(), requestIds.at(i));
+        QVERIFY(!finished.at(i).at(1).toBool());
+        QCOMPARE(finished.at(i).at(2).toString(), QStringLiteral("read-only path"));
+    }
+
+    const QString connection = QStringLiteral("path-guard-inspect-%1")
+        .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+    QSqlDatabase inspection = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection);
+    inspection.setDatabaseName(dbPath);
+    QVERIFY(inspection.open());
+    QSqlQuery query(inspection);
+    QVERIFY(query.exec(QStringLiteral("SELECT COUNT(*) FROM files")));
+    QVERIFY(query.next());
+    QCOMPARE(query.value(0).toInt(), 0);
+
+    const int localId = service.setRating(localPath, 4);
+    requestIds.append(localId);
+    QTRY_COMPARE(finished.count(), requestIds.size());
+    QCOMPARE(finished.last().at(0).toInt(), localId);
+    QVERIFY(finished.last().at(1).toBool());
+    QVERIFY(finished.last().at(2).toString().isEmpty());
+    QVERIFY(query.exec(QStringLiteral("SELECT COUNT(*) FROM files")));
+    QVERIFY(query.next());
+    QCOMPARE(query.value(0).toInt(), 1);
+
+    inspection.close();
+    inspection = QSqlDatabase();
+    QSqlDatabase::removeDatabase(connection);
 }
 
 void TestKnowledgeService::propertyDefinitionsRemainAvailableAfterRestart()
