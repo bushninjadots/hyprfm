@@ -45,6 +45,10 @@ public:
     Q_INVOKABLE int requestTags();
     Q_INVOKABLE int requestSavedViews();
     Q_INVOKABLE int requestPropertyDefinitions();
+    // Validates and compiles a versioned filter AST on the store thread.
+    // The result is {rows: QVariantList, total: int} and carries an `error`
+    // string on failure; this call never blocks the GUI thread.
+    Q_INVOKABLE int runQuery(const QVariantMap &ast, int limit, int offset);
 
 signals:
     void fileKnowledgeChanged(const QString &pathKey);
@@ -59,6 +63,7 @@ signals:
     void definitionsReady(int requestId, const QVariantList &rows);
     void tagsReady(int requestId, const QVariantList &tags);
     void pageReady(int requestId, const QString &path, const QString &markdown);
+    void queryReady(int requestId, const QVariantMap &result);
 
     // Diagnostic/test seam: the argument is the executing worker QThread.
     void operationStarted(int requestId, QThread *executingThread);

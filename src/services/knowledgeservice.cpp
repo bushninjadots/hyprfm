@@ -26,6 +26,7 @@ enum Operation {
     RequestTags,
     RequestPage,
     RemoveView,
+    RunQuery,
 };
 
 QString defaultDatabasePath()
@@ -75,7 +76,7 @@ public slots:
         if (!m_store || !m_store->isOpen()) {
             const QString error = m_store && !m_store->lastError().isEmpty()
                 ? m_store->lastError() : QStringLiteral("knowledge database is not ready");
-            emitEmptyResult(id, operation, p);
+            emitEmptyResult(id, operation, p, error);
             emit operationFinished(id, false, error);
             return;
         }
@@ -196,6 +197,15 @@ public slots:
             emit definitionsReady(id, rows);
             break;
         }
+        case RunQuery: {
+            const QVariantMap result = m_store->query(
+                p.value(QStringLiteral("ast")).toMap(),
+                p.value(QStringLiteral("limit")).toInt(),
+                p.value(QStringLiteral("offset")).toInt(), &error);
+            ok = error.isEmpty() && result.value(QStringLiteral("error")).toString().isEmpty();
+            emit queryReady(id, result);
+            break;
+        }
         default:
             error = QStringLiteral("unknown knowledge request");
             break;
@@ -216,10 +226,12 @@ signals:
     void definitionsReady(int requestId, const QVariantList &rows);
     void tagsReady(int requestId, const QVariantList &tags);
     void pageReady(int requestId, const QString &path, const QString &markdown);
+    void queryReady(int requestId, const QVariantMap &result);
     void operationStarted(int requestId, QThread *executingThread);
 
 private:
-    void emitEmptyResult(int id, int operation, const QVariantMap &payload)
+    void emitEmptyResult(int id, int operation, const QVariantMap &payload,
+                         const QString &error)
     {
         if (operation == RequestKnowledge) emit knowledgeBatchReady(id, {});
         else if (operation == RequestPage)
@@ -227,6 +239,10 @@ private:
         else if (operation == RequestTags) emit tagsReady(id, {});
         else if (operation == RequestSavedViews) emit savedViewsReady(id, {});
         else if (operation == RequestPropertyDefinitions) emit definitionsReady(id, {});
+        else if (operation == RunQuery)
+            emit queryReady(id, {{QStringLiteral("rows"), QVariantList()},
+                                 {QStringLiteral("total"), 0},
+                                 {QStringLiteral("error"), error}});
     }
 
     QString m_dbPath;
@@ -270,6 +286,8 @@ KnowledgeService::KnowledgeService(const QString &dbPath, QObject *parent)
             this, &KnowledgeService::tagsReady, Qt::QueuedConnection);
     connect(m_worker, &KnowledgeServiceWorker::pageReady,
             this, &KnowledgeService::pageReady, Qt::QueuedConnection);
+    connect(m_worker, &KnowledgeServiceWorker::queryReady,
+            this, &KnowledgeService::queryReady, Qt::QueuedConnection);
     connect(m_worker, &KnowledgeServiceWorker::operationStarted,
             this, &KnowledgeService::operationStarted, Qt::QueuedConnection);
     m_thread->start();
@@ -392,6 +410,13 @@ int KnowledgeService::requestSavedViews()
 int KnowledgeService::requestPropertyDefinitions()
 {
     return enqueue(RequestPropertyDefinitions, {});
+}
+
+int KnowledgeService::runQuery(const QVariantMap &ast, int limit, int offset)
+{
+    return enqueue(RunQuery, {{QStringLiteral("ast"), ast},
+                              {QStringLiteral("limit"), limit},
+                              {QStringLiteral("offset"), offset}});
 }
 
 void KnowledgeService::setDatabaseReady(bool ready)

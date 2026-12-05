@@ -39,6 +39,24 @@ target_include_directories(tst_knowledgeservice PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(tst_knowledgeservice PRIVATE Qt6::Test Qt6::Core Qt6::Sql)
 add_test(NAME tst_knowledgeservice COMMAND tst_knowledgeservice)
 
+add_executable(tst_knowledgequery tst_knowledgequery.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/knowledgestore.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/knowledgeservice.cpp
+)
+target_include_directories(tst_knowledgequery PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(tst_knowledgequery PRIVATE Qt6::Test Qt6::Core Qt6::Sql)
+add_test(NAME tst_knowledgequery COMMAND tst_knowledgequery)
+
+add_executable(tst_knowledgequerymodel tst_knowledgequerymodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/knowledgestore.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/knowledgeservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/models/knowledgequerymodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/models/savedviewsmodel.cpp
+)
+target_include_directories(tst_knowledgequerymodel PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(tst_knowledgequerymodel PRIVATE Qt6::Test Qt6::Core Qt6::Sql)
+add_test(NAME tst_knowledgequerymodel COMMAND tst_knowledgequerymodel)
+
 add_executable(tst_tabmodel tst_tabmodel.cpp
     ${CMAKE_SOURCE_DIR}/src/models/tabmodel.cpp
     ${CMAKE_SOURCE_DIR}/src/models/tablistmodel.cpp
