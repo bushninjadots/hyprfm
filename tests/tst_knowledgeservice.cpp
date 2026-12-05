@@ -4,6 +4,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QThread>
+#include <atomic>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QUuid>
@@ -51,6 +52,11 @@ void TestKnowledgeService::requestIdsRouteResults()
     KnowledgeService service(dir.filePath("knowledge.sqlite"));
     QSignalSpy finished(&service, &KnowledgeService::operationFinished);
     QSignalSpy batches(&service, &KnowledgeService::knowledgeBatchReady);
+    std::atomic<QThread *> batchDeliveryThread{nullptr};
+    connect(&service, &KnowledgeService::knowledgeBatchReady, this,
+            [&batchDeliveryThread](int, const QVariantList &) {
+                batchDeliveryThread.store(QThread::currentThread(), std::memory_order_release);
+            }, Qt::DirectConnection);
     QVERIFY(finished.isValid());
     QVERIFY(batches.isValid());
 
@@ -66,6 +72,7 @@ void TestKnowledgeService::requestIdsRouteResults()
 
     const int batchId = service.requestKnowledge({dir.filePath("one.txt"), dir.filePath("two.txt")});
     QTRY_COMPARE(batches.count(), 1);
+    QCOMPARE(batchDeliveryThread.load(std::memory_order_acquire), qApp->thread());
     QCOMPARE(batches.first().at(0).toInt(), batchId);
     const QVariantList rows = batches.first().at(1).toList();
     QCOMPARE(rows.size(), 2);
@@ -149,11 +156,16 @@ void TestKnowledgeService::errorsReturnOnGuiThread()
     QVERIFY(dir.isValid());
     KnowledgeService service(dir.filePath("knowledge.sqlite"));
     QSignalSpy finished(&service, &KnowledgeService::operationFinished);
+    std::atomic<QThread *> deliveryThread{nullptr};
+    connect(&service, &KnowledgeService::operationFinished, this,
+            [&deliveryThread](int, bool, const QString &) {
+                deliveryThread.store(QThread::currentThread(), std::memory_order_release);
+            }, Qt::DirectConnection);
     QVERIFY(finished.isValid());
     const int id = service.setRating(dir.filePath("bad.txt"), 6);
     QVERIFY(id > 0);
     QTRY_COMPARE(finished.count(), 1);
-    QCOMPARE(QThread::currentThread(), qApp->thread());
+    QCOMPARE(deliveryThread.load(std::memory_order_acquire), qApp->thread());
     QCOMPARE(finished.first().at(0).toInt(), id);
     QVERIFY(!finished.first().at(1).toBool());
     QVERIFY(finished.first().at(2).toString().contains("rating", Qt::CaseInsensitive));
