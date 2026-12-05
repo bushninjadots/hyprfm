@@ -3450,9 +3450,16 @@ ApplicationWindow {
     // ── Knowledge inspector (Ctrl+I; Ctrl+Shift+I dock/overlay) ─────────────
     property bool inspectorOpen: false
     property bool inspectorCreated: false
-    property bool inspectorOverlayPreferred: false
+    // "" = automatic; Ctrl+Shift+I pins "dock" or "overlay" for the session.
+    property string inspectorLayoutOverride: ""
     property int inspectorWidth: Math.round(320 * Theme.uiScale)
-    readonly property bool inspectorOverlay: inspectorOverlayPreferred || width < 720
+    // Automatic mode floats the inspector when docking it would leave the file
+    // view too narrow. (A bare window-width rule can't fire: minimumWidth is
+    // 760 and the compositor enforces it.)
+    readonly property int inspectorMinViewWidth: Math.round(400 * Theme.uiScale)
+    readonly property bool inspectorNarrow: width - (sidebarVisible ? sidebarWidth : 0) - inspectorWidth < inspectorMinViewWidth
+    readonly property bool inspectorOverlay: inspectorLayoutOverride === "overlay"
+        || (inspectorLayoutOverride === "" && inspectorNarrow)
     readonly property var inspectorPaths: inspectorOpen ? inspectorSelectionPaths() : []
     readonly property string inspectorReadOnlyReason: inspectorOpen ? inspectorReadOnlyReasonFor(inspectorPaths) : ""
     readonly property var inspector: inspectorLoader.item
@@ -3497,7 +3504,7 @@ ApplicationWindow {
     Shortcut {
         sequence: config.shortcutMap["inspector_dock"] || "Ctrl+Shift+I"
         onActivated: {
-            root.inspectorOverlayPreferred = !root.inspectorOverlayPreferred
+            root.inspectorLayoutOverride = root.inspectorOverlay ? "dock" : "overlay"
             if (!root.inspectorOpen)
                 root.setInspectorOpen(true)
         }

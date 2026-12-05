@@ -822,7 +822,9 @@ private:
                 return false;
             window->resize(1100, 700);
             window->show();
-            return QTest::qWaitForWindowExposed(window);
+            // Shortcuts only fire in the active window. On Wayland the
+            // compositor activates it some time after the first expose.
+            return QTest::qWaitForWindowExposed(window) && QTest::qWaitForWindowActive(window);
         }
         QQuickItem *item(const QString &name) { return ViewHarness::findItem(window->contentItem(), name); }
         QQuickItem *activeSubView()
@@ -841,6 +843,7 @@ private slots:
         QTest::qWait(200);
         QVERIFY(!app.item("knowledgeFilePane"));
 
+        app.window->setProperty("inspectorWidth", 280);   // dock fits at any tiled size >= 760
         QTest::keyClick(app.window, Qt::Key_I, Qt::ControlModifier);
         QTRY_VERIFY(app.item("knowledgeFilePane"));
         QQuickItem *pane = app.item("knowledgeFilePane");
@@ -871,20 +874,44 @@ private slots:
         QTRY_VERIFY(!dock->isVisible());
     }
 
-    void testNarrowWindowUsesTheOverlay()
+    // Automatic layout floats the inspector when docking would leave the file
+    // view under inspectorMinViewWidth. The window can't be made narrow to get
+    // there (minimumWidth 760, and a tiling compositor picks the size), so the
+    // test widens the dock instead, which is the same reachable state.
+    void testNarrowViewUsesTheOverlayAndCtrlShiftIToggles()
     {
         App app;
         QVERIFY(app.load());
-        app.window->resize(640, 600);
-        QTRY_COMPARE(app.window->width(), 640);
+        QTRY_VERIFY(app.window->width() >= app.window->minimumWidth());
+        app.window->setProperty("inspectorWidth", app.window->width());
+        QTRY_VERIFY(app.window->property("inspectorNarrow").toBool());
+
+        // Ctrl+I works with no control focused.
+        app.window->contentItem()->forceActiveFocus();
         QTest::keyClick(app.window, Qt::Key_I, Qt::ControlModifier);
         QTRY_VERIFY(app.item("knowledgeFilePane"));
+        QQuickItem *pane = app.item("knowledgeFilePane");
         QVERIFY(app.window->property("inspectorOverlay").toBool());
         QVERIFY(!app.item("inspectorDock")->isVisible());
-        // Esc on the overlay closes it and returns focus to the view.
-        QTRY_VERIFY(inside(app.window->activeFocusItem(), app.item("knowledgeFilePane")));
+        QTRY_VERIFY(inside(app.window->activeFocusItem(), pane));
+
+        // Ctrl+Shift+I pins the dock even when narrow, and back to the overlay.
+        QTest::keyClick(app.window, Qt::Key_I, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(!app.window->property("inspectorOverlay").toBool());
+        QTRY_VERIFY(app.item("inspectorDock")->isVisible());
+        QTest::keyClick(app.window, Qt::Key_I, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(app.window->property("inspectorOverlay").toBool());
+        QTRY_VERIFY(!app.item("inspectorDock")->isVisible());
+
+        // Esc on the overlay closes it and returns focus to the file view.
+        pane->forceActiveFocus();
+        QMetaObject::invokeMethod(pane, "focusFirst");
+        QTRY_VERIFY(inside(app.window->activeFocusItem(), pane));
         QTest::keyClick(app.window, Qt::Key_Escape);
         QTRY_VERIFY(!app.window->property("inspectorOpen").toBool());
+        QQuickItem *view = app.activeSubView();
+        QVERIFY(view);
+        QTRY_VERIFY(view->hasActiveFocus());
     }
 
     void testReadOnlyContextsAreGated()
