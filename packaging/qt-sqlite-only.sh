@@ -23,6 +23,13 @@ real_qmake="${1:?usage: qt-sqlite-only.sh <real-qmake> <overlay-dir>}"
 overlay="${2:?usage: qt-sqlite-only.sh <real-qmake> <overlay-dir>}"
 real_qmake="$(command -v "$real_qmake")"
 
+# It gets rm -rf below: only an absolute path that is not / itself.
+if [[ "$overlay" != /* || "$overlay" =~ ^/+$ ]]; then
+    printf 'Refusing overlay dir %s: give an absolute path other than /\n' "$overlay" >&2
+    exit 2
+fi
+overlay="${overlay%/}"
+
 plugins="$("$real_qmake" -query QT_INSTALL_PLUGINS)"
 if [[ ! -f "$plugins/sqldrivers/libqsqlite.so" ]]; then
     printf 'Qt at %s has no sqldrivers/libqsqlite.so: install the Qt SQL SQLite driver\n' "$plugins" >&2

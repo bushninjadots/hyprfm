@@ -28,7 +28,7 @@ fi
 # Qt and SQLite (when the driver links it instead of embedding it) must come
 # from the AppDir, not from whatever the build host happens to have.
 outside=$(env -u LD_LIBRARY_PATH ldd "$dir/libqsqlite.so" \
-    | awk -v appdir="$(cd "$appdir" && pwd)" '$1 ~ /^lib(Qt6|sqlite3)/ && index($3, appdir) != 1 { print $1 " => " $3 }')
+    | awk -v appdir="$(cd "$appdir" && pwd)" '$1 ~ /^lib(Qt6|sqlite3)/ && index($3, appdir "/") != 1 { print $1 " => " $3 }')
 if [[ -n "$outside" ]]; then
     printf 'libqsqlite.so resolves these outside the AppDir:\n%s\n' "$outside" >&2
     exit 1
