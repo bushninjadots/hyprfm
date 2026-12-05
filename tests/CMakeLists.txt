@@ -25,6 +25,13 @@ target_compile_definitions(tst_themeloader PRIVATE
 target_link_libraries(tst_themeloader PRIVATE Qt6::Test Qt6::Core Qt6::Gui Qt6::Qml)
 add_test(NAME tst_themeloader COMMAND tst_themeloader)
 
+add_executable(tst_knowledgestore tst_knowledgestore.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/knowledgestore.cpp
+)
+target_include_directories(tst_knowledgestore PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(tst_knowledgestore PRIVATE Qt6::Test Qt6::Core Qt6::Sql)
+add_test(NAME tst_knowledgestore COMMAND tst_knowledgestore)
+
 add_executable(tst_tabmodel tst_tabmodel.cpp
     ${CMAKE_SOURCE_DIR}/src/models/tabmodel.cpp
     ${CMAKE_SOURCE_DIR}/src/models/tablistmodel.cpp

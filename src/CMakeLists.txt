@@ -28,6 +28,7 @@ set(HYPRFM_SOURCES
     services/gitstatusservice.cpp
     services/sessionstate.cpp
     services/metadataextractor.cpp
+    services/knowledgestore.cpp
     providers/thumbnailprovider.cpp
     providers/pdfpreviewprovider.cpp
 )
@@ -269,6 +270,7 @@ target_link_libraries(hyprfm PRIVATE
     Qt6::Svg
     Qt6::Network
     Qt6::Concurrent
+    Qt6::Sql
     PkgConfig::GIO
 )
 
