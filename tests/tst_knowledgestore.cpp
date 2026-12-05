@@ -175,6 +175,8 @@ private slots:
     void setValueValidatesPropertyTypes();
     void propertyDefinitionsAreUpsertedAndTyped();
     void deletingAFileCascadesValuesTagsAndPages();
+    void storeConnectionEnforcesForeignKeys();
+    void propertyOperatorMatrix();
     void markdownRoundTripsUtf8AndLargeText();
     void pageUpsertKeepsOnePagePerFile();
     void savedViewsRoundTrip();
@@ -880,6 +882,223 @@ void TestKnowledgeStore::deletingAFileCascadesValuesTagsAndPages()
 
     QVERIFY(!store.knowledgeForPath(path).value(QStringLiteral("known")).toBool());
     QCOMPARE(store.pageForFile(id), QString());
+}
+
+void TestKnowledgeStore::storeConnectionEnforcesForeignKeys()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    KnowledgeStore store(dir.filePath(QStringLiteral("knowledge.sqlite")));
+    QString error;
+    QVERIFY2(store.open(&error), qPrintable(error));
+
+    // setTag has no pre-flight file lookup: only the store connection's own
+    // PRAGMA foreign_keys can reject a file_tags row pointing at a missing
+    // file. With foreign keys off this would silently succeed.
+    QVERIFY(!store.setTag(QStringLiteral("no-such-file"), QStringLiteral("orphan"), -1,
+                          &error));
+    QVERIFY(!error.isEmpty());
+
+    bool ok = false;
+    RawConnection raw(store.databasePath());
+    QVERIFY(raw.open(&error));
+    QCOMPARE(raw.scalar(QStringLiteral("SELECT COUNT(*) FROM file_tags"), {}, &ok).toInt(), 0);
+    QVERIFY(ok);
+    // The tag row and the failed link were inserted in one transaction.
+    QCOMPARE(raw.scalar(QStringLiteral("SELECT COUNT(*) FROM tags"), {}, &ok).toInt(), 0);
+    QVERIFY(ok);
+}
+
+void TestKnowledgeStore::propertyOperatorMatrix()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    KnowledgeStore store(dir.filePath(QStringLiteral("knowledge.sqlite")));
+    QString error;
+    QVERIFY2(store.open(&error), qPrintable(error));
+
+    QVERIFY2(store.defineProperty(QStringLiteral("text_prop"), QStringLiteral("Text"),
+                                  QStringLiteral("text"), {}, &error),
+             qPrintable(error));
+    QVERIFY2(store.defineProperty(QStringLiteral("number_prop"), QStringLiteral("Number"),
+                                  QStringLiteral("number"), {}, &error),
+             qPrintable(error));
+    QVERIFY2(store.defineProperty(QStringLiteral("boolean_prop"), QStringLiteral("Boolean"),
+                                  QStringLiteral("boolean"), {}, &error),
+             qPrintable(error));
+    QVERIFY2(store.defineProperty(QStringLiteral("date_prop"), QStringLiteral("Date"),
+                                  QStringLiteral("date"), {}, &error),
+             qPrintable(error));
+    QVERIFY2(store.defineProperty(
+                 QStringLiteral("enum_prop"), QStringLiteral("Enum"), QStringLiteral("enum"),
+                 {QVariantMap({{QStringLiteral("value"), QStringLiteral("alpha")},
+                               {QStringLiteral("label"), QStringLiteral("Alpha")}}),
+                  QVariantMap({{QStringLiteral("value"), QStringLiteral("beta")},
+                               {QStringLiteral("label"), QStringLiteral("Beta")}})},
+                 &error),
+             qPrintable(error));
+
+    const QDate today = QDate::currentDate();
+    const QDate firstDate = today.addDays(-60);
+    const QDate secondDate = today.addDays(-30);
+    const QDate thirdDate = today.addDays(-10);
+    const QDate tomorrow = today.addDays(1);
+
+    struct Row
+    {
+        QString text;
+        double number;
+        bool boolean;
+        QDate date;
+        QString enumValue;
+    };
+    const QList<Row> rows = {
+        {QStringLiteral("alpha"), 1, true, firstDate, QStringLiteral("alpha")},
+        {QStringLiteral("beta"), 5, false, secondDate, QStringLiteral("beta")},
+        {QStringLiteral("alphabet"), 10, true, thirdDate, QStringLiteral("alpha")},
+        {},
+        {QStringLiteral("gamma"), 15, false, tomorrow, QStringLiteral("beta")},
+    };
+
+    QStringList ids;
+    for (int i = 0; i < rows.size(); ++i) {
+        const QString id = store.fileIdForPath(dir.filePath(QStringLiteral("m%1.txt").arg(i + 1)),
+                                               &error);
+        QVERIFY(!id.isEmpty());
+        ids.append(id);
+        if (i == 3) // the empty row exercises is_empty for every type
+            continue;
+        QVERIFY2(store.setValue(id, QStringLiteral("text_prop"), rows[i].text, &error),
+                 qPrintable(error));
+        QVERIFY2(store.setValue(id, QStringLiteral("number_prop"), rows[i].number, &error),
+                 qPrintable(error));
+        QVERIFY2(store.setValue(id, QStringLiteral("boolean_prop"), rows[i].boolean, &error),
+                 qPrintable(error));
+        QVERIFY2(store.setValue(id, QStringLiteral("date_prop"), rows[i].date, &error),
+                 qPrintable(error));
+        QVERIFY2(store.setValue(id, QStringLiteral("enum_prop"), rows[i].enumValue, &error),
+                 qPrintable(error));
+    }
+
+    const auto propertyClause = [](const QString &key, const QString &op,
+                                   const QVariant &value = QVariant()) {
+        QVariantMap clause = {{QStringLiteral("field"), QStringLiteral("property")},
+                              {QStringLiteral("key"), key},
+                              {QStringLiteral("op"), op}};
+        if (value.isValid())
+            clause.insert(QStringLiteral("value"), value);
+        return clause;
+    };
+    const auto check = [&](const QString &label, const QVariantMap &clause,
+                           const QStringList &expected) {
+        QString queryError;
+        const QVariantMap result = store.query(clause, 100, 0, &queryError);
+        QVERIFY2(queryError.isEmpty(), qPrintable(label + QStringLiteral(": ") + queryError));
+        QStringList actual;
+        for (const QVariant &entry : result.value(QStringLiteral("rows")).toList())
+            actual.append(entry.toMap().value(QStringLiteral("file_id")).toString());
+        QCOMPARE(actual, expected);
+        QCOMPARE(result.value(QStringLiteral("total")).toInt(), expected.size());
+    };
+
+    // Text: eq / ne / contains / starts_with / is_empty / is_set.
+    check(QStringLiteral("text eq"), propertyClause(QStringLiteral("text_prop"),
+                                                    QStringLiteral("eq"), QStringLiteral("alpha")),
+          {ids[0]});
+    check(QStringLiteral("text ne"), propertyClause(QStringLiteral("text_prop"),
+                                                    QStringLiteral("ne"), QStringLiteral("alpha")),
+          {ids[1], ids[2], ids[3], ids[4]});
+    check(QStringLiteral("text contains"),
+          propertyClause(QStringLiteral("text_prop"), QStringLiteral("contains"),
+                         QStringLiteral("alpha")),
+          {ids[0], ids[2]});
+    check(QStringLiteral("text starts_with"),
+          propertyClause(QStringLiteral("text_prop"), QStringLiteral("starts_with"),
+                         QStringLiteral("alpha")),
+          {ids[0], ids[2]});
+    check(QStringLiteral("text is_empty"),
+          propertyClause(QStringLiteral("text_prop"), QStringLiteral("is_empty")), {ids[3]});
+    check(QStringLiteral("text is_set"),
+          propertyClause(QStringLiteral("text_prop"), QStringLiteral("is_set")),
+          {ids[0], ids[1], ids[2], ids[4]});
+
+    // Number: eq / ne / gte / lte / gt / lt / is_empty / is_set.
+    check(QStringLiteral("number eq"),
+          propertyClause(QStringLiteral("number_prop"), QStringLiteral("eq"), 5), {ids[1]});
+    check(QStringLiteral("number ne"),
+          propertyClause(QStringLiteral("number_prop"), QStringLiteral("ne"), 5),
+          {ids[0], ids[2], ids[3], ids[4]});
+    check(QStringLiteral("number gte"),
+          propertyClause(QStringLiteral("number_prop"), QStringLiteral("gte"), 5),
+          {ids[1], ids[2], ids[4]});
+    check(QStringLiteral("number lte"),
+          propertyClause(QStringLiteral("number_prop"), QStringLiteral("lte"), 5),
+          {ids[0], ids[1]});
+    check(QStringLiteral("number gt"),
+          propertyClause(QStringLiteral("number_prop"), QStringLiteral("gt"), 5),
+          {ids[2], ids[4]});
+    check(QStringLiteral("number lt"),
+          propertyClause(QStringLiteral("number_prop"), QStringLiteral("lt"), 5), {ids[0]});
+    check(QStringLiteral("number is_empty"),
+          propertyClause(QStringLiteral("number_prop"), QStringLiteral("is_empty")), {ids[3]});
+    check(QStringLiteral("number is_set"),
+          propertyClause(QStringLiteral("number_prop"), QStringLiteral("is_set")),
+          {ids[0], ids[1], ids[2], ids[4]});
+
+    // Boolean: eq / ne / is_empty / is_set.
+    check(QStringLiteral("boolean eq true"),
+          propertyClause(QStringLiteral("boolean_prop"), QStringLiteral("eq"), true),
+          {ids[0], ids[2]});
+    check(QStringLiteral("boolean ne true"),
+          propertyClause(QStringLiteral("boolean_prop"), QStringLiteral("ne"), true),
+          {ids[1], ids[3], ids[4]});
+    check(QStringLiteral("boolean eq false"),
+          propertyClause(QStringLiteral("boolean_prop"), QStringLiteral("eq"), false),
+          {ids[1], ids[4]});
+    check(QStringLiteral("boolean is_empty"),
+          propertyClause(QStringLiteral("boolean_prop"), QStringLiteral("is_empty")), {ids[3]});
+    check(QStringLiteral("boolean is_set"),
+          propertyClause(QStringLiteral("boolean_prop"), QStringLiteral("is_set")),
+          {ids[0], ids[1], ids[2], ids[4]});
+
+    // Date: eq / ne / before / after / within_days / is_empty / is_set.
+    // "ne X" must mean "no row equals X", like every other type; it used to
+    // return only the rows that did equal X.
+    check(QStringLiteral("date eq"),
+          propertyClause(QStringLiteral("date_prop"), QStringLiteral("eq"), secondDate),
+          {ids[1]});
+    check(QStringLiteral("date ne"),
+          propertyClause(QStringLiteral("date_prop"), QStringLiteral("ne"), secondDate),
+          {ids[0], ids[2], ids[3], ids[4]});
+    check(QStringLiteral("date before"),
+          propertyClause(QStringLiteral("date_prop"), QStringLiteral("before"), secondDate),
+          {ids[0]});
+    check(QStringLiteral("date after"),
+          propertyClause(QStringLiteral("date_prop"), QStringLiteral("after"), secondDate),
+          {ids[2], ids[4]});
+    check(QStringLiteral("date within_days"),
+          propertyClause(QStringLiteral("date_prop"), QStringLiteral("within_days"), 3),
+          {ids[4]});
+    check(QStringLiteral("date is_empty"),
+          propertyClause(QStringLiteral("date_prop"), QStringLiteral("is_empty")), {ids[3]});
+    check(QStringLiteral("date is_set"),
+          propertyClause(QStringLiteral("date_prop"), QStringLiteral("is_set")),
+          {ids[0], ids[1], ids[2], ids[4]});
+
+    // Enum: eq / ne / is_empty / is_set.
+    check(QStringLiteral("enum eq"),
+          propertyClause(QStringLiteral("enum_prop"), QStringLiteral("eq"),
+                         QStringLiteral("alpha")),
+          {ids[0], ids[2]});
+    check(QStringLiteral("enum ne"),
+          propertyClause(QStringLiteral("enum_prop"), QStringLiteral("ne"),
+                         QStringLiteral("alpha")),
+          {ids[1], ids[3], ids[4]});
+    check(QStringLiteral("enum is_empty"),
+          propertyClause(QStringLiteral("enum_prop"), QStringLiteral("is_empty")), {ids[3]});
+    check(QStringLiteral("enum is_set"),
+          propertyClause(QStringLiteral("enum_prop"), QStringLiteral("is_set")),
+          {ids[0], ids[1], ids[2], ids[4]});
 }
 
 void TestKnowledgeStore::markdownRoundTripsUtf8AndLargeText()

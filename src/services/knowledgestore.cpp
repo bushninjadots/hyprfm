@@ -121,17 +121,6 @@ QString strictIsoDate(const QVariant &value)
     }
 }
 
-QString valueColumnFor(const QString &valueType)
-{
-    if (valueType == QStringLiteral("number"))
-        return QStringLiteral("value_number");
-    if (valueType == QStringLiteral("boolean"))
-        return QStringLiteral("value_boolean");
-    if (valueType == QStringLiteral("date"))
-        return QStringLiteral("value_date");
-    return QStringLiteral("value_text");
-}
-
 QStringList placeholders(int count)
 {
     QStringList values;
@@ -1650,8 +1639,13 @@ bool KnowledgeStore::compilePropertyClause(const QVariantMap &node, QString *sql
         binds->append(info.propertyId);
         return true;
     }
+    if (op == QStringLiteral("is_set")) {
+        *sql = QStringLiteral("EXISTS (SELECT 1 FROM file_values v "
+                              "WHERE v.file_id = files.file_id AND v.property_id = ?)");
+        binds->append(info.propertyId);
+        return true;
+    }
 
-    const QString column = valueColumnFor(info.valueType);
     const QString prefix = QStringLiteral("EXISTS (SELECT 1 FROM file_values v "
                                           "WHERE v.file_id = files.file_id AND v.property_id = ? ");
 
@@ -1739,13 +1733,13 @@ bool KnowledgeStore::compilePropertyClause(const QVariantMap &node, QString *sql
             binds->append(QStringLiteral("+%1 days").arg(days));
             return true;
         }
-        QString boundOp;
+        QString comparison;
         if (op == QStringLiteral("eq") || op == QStringLiteral("ne"))
-            boundOp = op == QStringLiteral("eq") ? QStringLiteral("=") : QStringLiteral("!=");
+            comparison = QStringLiteral("=");
         else if (op == QStringLiteral("before"))
-            boundOp = QStringLiteral("<");
+            comparison = QStringLiteral("<");
         else if (op == QStringLiteral("after"))
-            boundOp = QStringLiteral(">");
+            comparison = QStringLiteral(">");
         else {
             setError(error, QStringLiteral("unsupported date property operator '%1'").arg(op));
             return false;
@@ -1755,8 +1749,9 @@ bool KnowledgeStore::compilePropertyClause(const QVariantMap &node, QString *sql
             setError(error, QStringLiteral("property '%1' needs an ISO-8601 date").arg(key));
             return false;
         }
+        // "ne X" is "no row equals X", matching every other property type.
         *sql = (op == QStringLiteral("ne") ? QStringLiteral("NOT ") + prefix : prefix)
-            + QStringLiteral("AND v.value_date %1 ?)").arg(boundOp);
+            + QStringLiteral("AND v.value_date %1 ?)").arg(comparison);
         binds->append(info.propertyId);
         binds->append(date);
         return true;
