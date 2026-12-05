@@ -4,6 +4,7 @@ set(HYPRFM_SOURCES
     services/configmanager.cpp
     services/desktopcolorscheme.cpp
     services/themeloader.cpp
+    services/knowledgeservice.cpp
     services/clipboardmanager.cpp
     services/fileoperations.cpp
     services/xdgtrash.cpp

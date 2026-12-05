@@ -1,0 +1,342 @@
+#include "knowledgeservice.h"
+
+#include "knowledgestore.h"
+
+#include <QMetaObject>
+#include <QStandardPaths>
+#include <QThread>
+#include <QVariantList>
+
+namespace {
+
+enum Operation {
+    SetRating = 1,
+    AddTag,
+    RemoveTag,
+    SetTagColor,
+    DefineProperty,
+    SetValue,
+    SavePage,
+    SaveView,
+    RelinkFile,
+    RequestKnowledge,
+    RequestSavedViews,
+    RequestPropertyDefinitions,
+};
+
+QString defaultDatabasePath()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+        + QStringLiteral("/knowledge.sqlite");
+}
+
+} // namespace
+
+class KnowledgeServiceWorker final : public QObject
+{
+    Q_OBJECT
+public:
+    explicit KnowledgeServiceWorker(QString dbPath) : m_dbPath(std::move(dbPath)) {}
+    ~KnowledgeServiceWorker() override { delete m_store; }
+
+public slots:
+    void initialize()
+    {
+        Q_ASSERT(QThread::currentThread() == thread());
+        m_store = new KnowledgeStore(m_dbPath);
+        QString error;
+        const bool ok = m_store->open(&error);
+        emit databaseStateChanged(ok, ok ? QString() : error);
+    }
+
+    void shutdown()
+    {
+        Q_ASSERT(QThread::currentThread() == thread());
+        delete m_store;
+        m_store = nullptr;
+    }
+
+    void handleRequest(int id, int operation, const QVariantMap &p)
+    {
+        Q_ASSERT(QThread::currentThread() == thread());
+        emit operationStarted(id, QThread::currentThread());
+
+        if (!m_store || !m_store->isOpen()) {
+            const QString error = m_store && !m_store->lastError().isEmpty()
+                ? m_store->lastError() : QStringLiteral("knowledge database is not ready");
+            emitEmptyResult(id, operation);
+            emit operationFinished(id, false, error);
+            return;
+        }
+
+        QString error;
+        bool ok = false;
+        QString changedPath;
+        switch (operation) {
+        case SetRating: {
+            const QString path = p.value(QStringLiteral("path")).toString();
+            if (p.value(QStringLiteral("rating")).toInt() < 0
+                || p.value(QStringLiteral("rating")).toInt() > 5) {
+                error = QStringLiteral("rating must be between 0 and 5");
+                break;
+            }
+            const QString fileId = m_store->fileIdForPath(path, &error);
+            ok = !fileId.isEmpty() && m_store->setRating(fileId, p.value(QStringLiteral("rating")).toInt(), &error);
+            if (ok) changedPath = KnowledgeStore::normalizePathKey(path);
+            break;
+        }
+        case AddTag:
+        case RemoveTag: {
+            const QString path = p.value(QStringLiteral("path")).toString();
+            const QString tag = p.value(QStringLiteral("tag")).toString();
+            const QString fileId = m_store->fileIdForPath(path, &error);
+            if (!fileId.isEmpty()) {
+                ok = operation == AddTag
+                    ? m_store->setTag(fileId, tag, p.value(QStringLiteral("slot")).toInt(), &error)
+                    : m_store->removeTag(fileId, tag, &error);
+            }
+            if (ok) changedPath = KnowledgeStore::normalizePathKey(path);
+            break;
+        }
+        case SetTagColor:
+            ok = m_store->setTagColor(p.value(QStringLiteral("tag")).toString(),
+                                      p.value(QStringLiteral("slot")).toInt(), &error);
+            break;
+        case DefineProperty: {
+            const QString key = p.value(QStringLiteral("key")).toString();
+            const QString label = p.value(QStringLiteral("label")).toString();
+            const QString type = p.value(QStringLiteral("type")).toString();
+            const QVariantList options = p.value(QStringLiteral("options")).toList();
+            ok = m_store->defineProperty(key, label, type, options, &error);
+            if (ok) emit propertyDefinitionsChanged();
+            break;
+        }
+        case SetValue: {
+            const QString path = p.value(QStringLiteral("path")).toString();
+            const QString fileId = m_store->fileIdForPath(path, &error);
+            if (!fileId.isEmpty()) {
+                ok = m_store->setValue(fileId, p.value(QStringLiteral("key")).toString(),
+                                       p.value(QStringLiteral("value")), &error);
+            }
+            if (ok) changedPath = KnowledgeStore::normalizePathKey(path);
+            break;
+        }
+        case SavePage: {
+            const QString path = p.value(QStringLiteral("path")).toString();
+            const QString fileId = m_store->fileIdForPath(path, &error);
+            if (!fileId.isEmpty()) ok = m_store->savePage(fileId, p.value(QStringLiteral("markdown")).toString(), &error);
+            if (ok) changedPath = KnowledgeStore::normalizePathKey(path);
+            break;
+        }
+        case SaveView:
+            ok = m_store->saveView(p.value(QStringLiteral("view")).toMap(), &error);
+            if (ok) emit savedViewsChanged();
+            break;
+        case RelinkFile: {
+            const QString oldPath = p.value(QStringLiteral("oldPath")).toString();
+            const QString newPath = p.value(QStringLiteral("newPath")).toString();
+            ok = m_store->relinkFile(oldPath, newPath, &error);
+            if (ok) {
+                emit fileKnowledgeChanged(KnowledgeStore::normalizePathKey(oldPath));
+                changedPath = KnowledgeStore::normalizePathKey(newPath);
+            }
+            break;
+        }
+        case RequestKnowledge: {
+            QVariantList rows;
+            const QStringList paths = p.value(QStringLiteral("paths")).toStringList();
+            rows.reserve(paths.size());
+            for (const QString &path : paths) {
+                QString rowError;
+                rows.append(m_store->knowledgeForPath(path, &rowError));
+                if (!rowError.isEmpty() && error.isEmpty()) error = rowError;
+            }
+            ok = error.isEmpty();
+            emit knowledgeBatchReady(id, rows);
+            break;
+        }
+        case RequestSavedViews: {
+            const QVariantList rows = m_store->savedViews(&error);
+            ok = error.isEmpty();
+            emit savedViewsReady(id, rows);
+            break;
+        }
+        case RequestPropertyDefinitions: {
+            const QVariantList rows = m_store->propertyDefinitions(&error);
+            ok = error.isEmpty();
+            emit definitionsReady(id, rows);
+            break;
+        }
+        default:
+            error = QStringLiteral("unknown knowledge request");
+            break;
+        }
+
+        if (!changedPath.isEmpty()) emit fileKnowledgeChanged(changedPath);
+        emit operationFinished(id, ok, ok ? QString() : (error.isEmpty() ? QStringLiteral("knowledge operation failed") : error));
+    }
+
+signals:
+    void databaseStateChanged(bool ready, const QString &error);
+    void fileKnowledgeChanged(const QString &pathKey);
+    void savedViewsChanged();
+    void propertyDefinitionsChanged();
+    void operationFinished(int requestId, bool ok, const QString &error);
+    void knowledgeBatchReady(int requestId, const QVariantList &rows);
+    void savedViewsReady(int requestId, const QVariantList &rows);
+    void definitionsReady(int requestId, const QVariantList &rows);
+    void operationStarted(int requestId, QThread *executingThread);
+
+private:
+    void emitEmptyResult(int id, int operation)
+    {
+        if (operation == RequestKnowledge) emit knowledgeBatchReady(id, {});
+        else if (operation == RequestSavedViews) emit savedViewsReady(id, {});
+        else if (operation == RequestPropertyDefinitions) emit definitionsReady(id, {});
+    }
+
+    QString m_dbPath;
+    KnowledgeStore *m_store = nullptr;
+};
+
+KnowledgeService::KnowledgeService(QObject *parent)
+    : KnowledgeService(QString(), parent)
+{
+}
+
+KnowledgeService::KnowledgeService(const QString &dbPath, QObject *parent)
+    : QObject(parent)
+    , m_thread(new QThread(this))
+    , m_worker(new KnowledgeServiceWorker(dbPath.isEmpty() ? defaultDatabasePath() : dbPath))
+{
+    m_worker->moveToThread(m_thread);
+    connect(m_thread, &QThread::started, m_worker, &KnowledgeServiceWorker::initialize);
+    connect(m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
+    connect(this, &KnowledgeService::dispatchRequest,
+            m_worker, &KnowledgeServiceWorker::handleRequest, Qt::QueuedConnection);
+    connect(m_worker, &KnowledgeServiceWorker::databaseStateChanged,
+            this, &KnowledgeService::setDatabaseReady, Qt::QueuedConnection);
+    connect(m_worker, &KnowledgeServiceWorker::databaseStateChanged,
+            this, [this](bool, const QString &error) { setDatabaseError(error); }, Qt::QueuedConnection);
+    connect(m_worker, &KnowledgeServiceWorker::fileKnowledgeChanged,
+            this, &KnowledgeService::fileKnowledgeChanged, Qt::QueuedConnection);
+    connect(m_worker, &KnowledgeServiceWorker::savedViewsChanged,
+            this, &KnowledgeService::savedViewsChanged, Qt::QueuedConnection);
+    connect(m_worker, &KnowledgeServiceWorker::propertyDefinitionsChanged,
+            this, &KnowledgeService::propertyDefinitionsChanged, Qt::QueuedConnection);
+    connect(m_worker, &KnowledgeServiceWorker::operationFinished,
+            this, &KnowledgeService::operationFinished, Qt::QueuedConnection);
+    connect(m_worker, &KnowledgeServiceWorker::knowledgeBatchReady,
+            this, &KnowledgeService::knowledgeBatchReady, Qt::QueuedConnection);
+    connect(m_worker, &KnowledgeServiceWorker::savedViewsReady,
+            this, &KnowledgeService::savedViewsReady, Qt::QueuedConnection);
+    connect(m_worker, &KnowledgeServiceWorker::definitionsReady,
+            this, &KnowledgeService::definitionsReady, Qt::QueuedConnection);
+    connect(m_worker, &KnowledgeServiceWorker::operationStarted,
+            this, &KnowledgeService::operationStarted, Qt::QueuedConnection);
+    m_thread->start();
+}
+
+KnowledgeService::~KnowledgeService()
+{
+    if (!m_thread || !m_thread->isRunning()) return;
+    if (m_worker && QThread::currentThread() != m_thread)
+        QMetaObject::invokeMethod(m_worker, "shutdown", Qt::BlockingQueuedConnection);
+    m_thread->quit();
+    m_thread->wait();
+}
+
+int KnowledgeService::nextRequestId()
+{
+    int id = m_requestId.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (id <= 0) {
+        m_requestId.store(1, std::memory_order_relaxed);
+        id = 1;
+    }
+    return id;
+}
+
+int KnowledgeService::enqueue(int operation, QVariantMap payload)
+{
+    const int id = nextRequestId();
+    emit dispatchRequest(id, operation, payload);
+    return id;
+}
+
+int KnowledgeService::setRating(const QString &path, int rating)
+{
+    return enqueue(SetRating, {{QStringLiteral("path"), path}, {QStringLiteral("rating"), rating}});
+}
+
+int KnowledgeService::addTag(const QString &path, const QString &tag, int slot)
+{
+    return enqueue(AddTag, {{QStringLiteral("path"), path}, {QStringLiteral("tag"), tag}, {QStringLiteral("slot"), slot}});
+}
+
+int KnowledgeService::removeTag(const QString &path, const QString &tag)
+{
+    return enqueue(RemoveTag, {{QStringLiteral("path"), path}, {QStringLiteral("tag"), tag}});
+}
+
+int KnowledgeService::setTagColor(const QString &tag, int slot)
+{
+    return enqueue(SetTagColor, {{QStringLiteral("tag"), tag}, {QStringLiteral("slot"), slot}});
+}
+
+int KnowledgeService::defineProperty(const QString &key, const QString &label,
+                                     const QString &type, const QVariantList &options)
+{
+    return enqueue(DefineProperty, {{QStringLiteral("key"), key}, {QStringLiteral("label"), label},
+                                    {QStringLiteral("type"), type}, {QStringLiteral("options"), options}});
+}
+
+int KnowledgeService::setValue(const QString &path, const QString &key, const QVariant &value)
+{
+    return enqueue(SetValue, {{QStringLiteral("path"), path}, {QStringLiteral("key"), key}, {QStringLiteral("value"), value}});
+}
+
+int KnowledgeService::savePage(const QString &path, const QString &markdown)
+{
+    return enqueue(SavePage, {{QStringLiteral("path"), path}, {QStringLiteral("markdown"), markdown}});
+}
+
+int KnowledgeService::saveView(const QVariantMap &view)
+{
+    return enqueue(SaveView, {{QStringLiteral("view"), view}});
+}
+
+int KnowledgeService::relinkFile(const QString &oldPath, const QString &newPath)
+{
+    return enqueue(RelinkFile, {{QStringLiteral("oldPath"), oldPath}, {QStringLiteral("newPath"), newPath}});
+}
+
+int KnowledgeService::requestKnowledge(const QStringList &paths)
+{
+    return enqueue(RequestKnowledge, {{QStringLiteral("paths"), paths}});
+}
+
+int KnowledgeService::requestSavedViews()
+{
+    return enqueue(RequestSavedViews, {});
+}
+
+int KnowledgeService::requestPropertyDefinitions()
+{
+    return enqueue(RequestPropertyDefinitions, {});
+}
+
+void KnowledgeService::setDatabaseReady(bool ready)
+{
+    if (m_ready == ready) return;
+    m_ready = ready;
+    emit databaseReadyChanged();
+}
+
+void KnowledgeService::setDatabaseError(const QString &error)
+{
+    if (m_error == error) return;
+    m_error = error;
+    emit databaseErrorChanged();
+}
+
+#include "knowledgeservice.moc"

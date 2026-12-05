@@ -93,6 +93,7 @@ public:
     // JSON. saveView() upserts by view_id, generating one when absent.
     bool saveView(const QVariantMap &view, QString *error = nullptr);
     QVariantList savedViews(QString *error = nullptr) const;
+    QVariantList propertyDefinitions(QString *error = nullptr) const;
     bool removeView(const QString &viewId, QString *error = nullptr);
 
     // Compiles the fixed filter AST to parameterized SQL and returns

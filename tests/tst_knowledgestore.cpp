@@ -174,6 +174,7 @@ private slots:
     void exactlyOneValueIsEnforced();
     void setValueValidatesPropertyTypes();
     void propertyDefinitionsAreUpsertedAndTyped();
+    void propertyDefinitionsSurviveCloseAndReopen();
     void deletingAFileCascadesValuesTagsAndPages();
     void storeConnectionEnforcesForeignKeys();
     void propertyOperatorMatrix();
@@ -830,6 +831,47 @@ void TestKnowledgeStore::propertyDefinitionsAreUpsertedAndTyped()
                  .toMap()
                  .contains(QStringLiteral("status")));
     QVERIFY(!store.removeProperty(QStringLiteral("no-such-property"), &error));
+}
+
+void TestKnowledgeStore::propertyDefinitionsSurviveCloseAndReopen()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString dbPath = dir.filePath(QStringLiteral("knowledge.sqlite"));
+    KnowledgeStore store(dbPath);
+    QString error;
+    QVERIFY2(store.open(&error), qPrintable(error));
+    QVERIFY2(store.defineProperty(QStringLiteral("zeta"), QStringLiteral("Zeta"),
+                                  QStringLiteral("text"), {}, &error), qPrintable(error));
+    QVERIFY2(store.defineProperty(QStringLiteral("alpha"), QStringLiteral("Alpha"),
+                                  QStringLiteral("enum"),
+                                  {QVariantMap({{QStringLiteral("value"), QStringLiteral("one")},
+                                                {QStringLiteral("label"), QStringLiteral("One")},
+                                                {QStringLiteral("slot"), 3}})},
+                                  &error), qPrintable(error));
+
+    QVariantList definitions = store.propertyDefinitions(&error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(definitions.size(), 2);
+    QCOMPARE(definitions.at(0).toMap().value(QStringLiteral("key")).toString(),
+             QStringLiteral("alpha"));
+    QCOMPARE(definitions.at(0).toMap().value(QStringLiteral("value_type")).toString(),
+             QStringLiteral("enum"));
+    QCOMPARE(definitions.at(0).toMap().value(QStringLiteral("options")).toList().size(), 1);
+    QVERIFY(definitions.at(0).toMap().value(QStringLiteral("searchable")).toBool());
+    QVERIFY(!definitions.at(0).toMap().value(QStringLiteral("property_id")).toString().isEmpty());
+    QCOMPARE(definitions.at(1).toMap().value(QStringLiteral("key")).toString(),
+             QStringLiteral("zeta"));
+
+    store.close();
+    QVERIFY2(store.open(&error), qPrintable(error));
+    definitions = store.propertyDefinitions(&error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(definitions.size(), 2);
+    QCOMPARE(definitions.at(0).toMap().value(QStringLiteral("key")).toString(),
+             QStringLiteral("alpha"));
+    QCOMPARE(definitions.at(0).toMap().value(QStringLiteral("options")).toList().at(0).toMap()
+                 .value(QStringLiteral("slot")).toInt(), 3);
 }
 
 void TestKnowledgeStore::deletingAFileCascadesValuesTagsAndPages()

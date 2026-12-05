@@ -52,6 +52,7 @@
 #include "services/undomanager.h"
 #include "services/previewservice.h"
 #include "services/metadataextractor.h"
+#include "services/knowledgeservice.h"
 #include "services/diskusageservice.h"
 #include "services/remoteaccessservice.h"
 #include "services/rcloneservice.h"
@@ -924,6 +925,7 @@ int main(int argc, char *argv[])
 
     PreviewService *previewService = new PreviewService(&app);
     MetadataExtractor *metadataExtractor = new MetadataExtractor(&app);
+    KnowledgeService *knowledge = new KnowledgeService(&app);
     previewService->setMetadataExtractor(metadataExtractor);
     DiskUsageService *diskUsageService = new DiskUsageService(&app);
     RemoteAccessService *remoteAccessService = new RemoteAccessService(&app);
@@ -1008,6 +1010,7 @@ int main(int argc, char *argv[])
     shared->setContextProperty("recentFiles", recentFiles);
     shared->setContextProperty("previewService", previewService);
     shared->setContextProperty("metadataExtractor", metadataExtractor);
+    shared->setContextProperty("knowledge", knowledge);
     shared->setContextProperty("diskUsageService", diskUsageService);
     shared->setContextProperty("remoteAccessService", remoteAccessService);
     shared->setContextProperty("rcloneService", rcloneService);

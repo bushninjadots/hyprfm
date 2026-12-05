@@ -1,0 +1,76 @@
+#pragma once
+
+#include <QObject>
+#include <QString>
+#include <QStringList>
+#include <QVariant>
+#include <QVariantList>
+#include <QVariantMap>
+#include <atomic>
+
+class QThread;
+class KnowledgeServiceWorker;
+
+// Asynchronous QML-facing facade for the serialized local KnowledgeStore.
+// Calls only enqueue requests; all store access happens on one dedicated thread.
+class KnowledgeService : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(bool ready READ ready NOTIFY databaseReadyChanged)
+    Q_PROPERTY(QString error READ error NOTIFY databaseErrorChanged)
+
+public:
+    explicit KnowledgeService(QObject *parent = nullptr);
+    explicit KnowledgeService(const QString &dbPath, QObject *parent = nullptr);
+    ~KnowledgeService() override;
+
+    bool ready() const { return m_ready; }
+    QString error() const { return m_error; }
+
+    Q_INVOKABLE int setRating(const QString &path, int rating);
+    Q_INVOKABLE int addTag(const QString &path, const QString &tag, int slot = -1);
+    Q_INVOKABLE int removeTag(const QString &path, const QString &tag);
+    // `tag` is the store's stable tag_id, as returned in each knowledge row.
+    Q_INVOKABLE int setTagColor(const QString &tag, int slot);
+    Q_INVOKABLE int defineProperty(const QString &key, const QString &label,
+                                   const QString &type, const QVariantList &options = {});
+    Q_INVOKABLE int setValue(const QString &path, const QString &key, const QVariant &value);
+    Q_INVOKABLE int savePage(const QString &path, const QString &markdown);
+    Q_INVOKABLE int saveView(const QVariantMap &view);
+    Q_INVOKABLE int relinkFile(const QString &oldPath, const QString &newPath);
+
+    Q_INVOKABLE int requestKnowledge(const QStringList &paths);
+    Q_INVOKABLE int requestSavedViews();
+    Q_INVOKABLE int requestPropertyDefinitions();
+
+signals:
+    void fileKnowledgeChanged(const QString &pathKey);
+    void savedViewsChanged();
+    void propertyDefinitionsChanged();
+    void databaseReadyChanged();
+    void databaseErrorChanged();
+
+    void operationFinished(int requestId, bool ok, const QString &error);
+    void knowledgeBatchReady(int requestId, const QVariantList &rows);
+    void savedViewsReady(int requestId, const QVariantList &rows);
+    void definitionsReady(int requestId, const QVariantList &rows);
+
+    // Diagnostic/test seam: the argument is the executing worker QThread.
+    void operationStarted(int requestId, QThread *executingThread);
+
+    void dispatchRequest(int requestId, int operation, const QVariantMap &payload);
+
+private slots:
+    void setDatabaseReady(bool ready);
+    void setDatabaseError(const QString &error);
+
+private:
+    int enqueue(int operation, QVariantMap payload);
+    int nextRequestId();
+
+    QThread *m_thread = nullptr;
+    KnowledgeServiceWorker *m_worker = nullptr;
+    std::atomic<int> m_requestId{0};
+    bool m_ready = false;
+    QString m_error;
+};

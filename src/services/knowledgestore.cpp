@@ -1371,6 +1371,42 @@ QVariantList KnowledgeStore::savedViews(QString *error) const
     return views;
 }
 
+QVariantList KnowledgeStore::propertyDefinitions(QString *error) const
+{
+    setError(error, QString());
+    QVariantList definitions;
+    if (!ready(error))
+        return definitions;
+
+    QSqlQuery query(m_db);
+    if (!run(query,
+             QStringLiteral("SELECT property_id, key, label, value_type, options_json, searchable "
+                            "FROM property_definitions ORDER BY key"),
+             {}, error)) {
+        return definitions;
+    }
+
+    while (query.next()) {
+        const QByteArray optionsJson = query.value(4).toByteArray();
+        QJsonParseError parseError;
+        const QJsonDocument optionsDocument = QJsonDocument::fromJson(optionsJson, &parseError);
+        if (parseError.error != QJsonParseError::NoError || !optionsDocument.isArray()) {
+            setError(error, QStringLiteral("stored options for property '%1' are invalid")
+                                .arg(query.value(1).toString()));
+            return {};
+        }
+        definitions.append(QVariantMap{
+            {QStringLiteral("property_id"), query.value(0).toString()},
+            {QStringLiteral("key"), query.value(1).toString()},
+            {QStringLiteral("label"), query.value(2).toString()},
+            {QStringLiteral("value_type"), query.value(3).toString()},
+            {QStringLiteral("options"), optionsDocument.array().toVariantList()},
+            {QStringLiteral("searchable"), query.value(5).toBool()},
+        });
+    }
+    return definitions;
+}
+
 bool KnowledgeStore::removeView(const QString &viewId, QString *error)
 {
     setError(error, QString());
