@@ -2530,6 +2530,92 @@ private slots:
         QQuickItem *view = app.activeSubView();
         QTRY_VERIFY(view && view->isVisible());
     }
+
+    void testKnowledgeQueryEditorValidatesAndBuildsAst()
+    {
+        ViewHarness h;
+        QVERIFY(h.load(QStringLiteral("src/qml/knowledge/KnowledgeQueryEditor.qml"), "query"));
+        QQuickItem *editor = h.view.rootObject();
+        QVERIFY(editor);
+        editor->setProperty("definitions", QVariantList{
+            QVariantMap{{"key", "status"}, {"label", "Status"}, {"value_type", "text"}}
+        });
+        editor->setProperty("groupMode", QStringLiteral("any"));
+        editor->setProperty("clauses", QVariantList{
+            QVariantMap{{"kind", "rating"}, {"op", "gte"}, {"value", 3}},
+            QVariantMap{{"kind", "tag"}, {"op", "has_any"}, {"value", "research"}},
+            QVariantMap{{"kind", "property"}, {"key", "status"}, {"op", "eq"}, {"value", "ready"}}
+        });
+        QVariant valid;
+        QVERIFY(QMetaObject::invokeMethod(editor, "validate", Q_RETURN_ARG(QVariant, valid)));
+        QVERIFY(valid.toBool());
+
+        QVariant astValue;
+        QVERIFY(QMetaObject::invokeMethod(editor, "buildQuery", Q_RETURN_ARG(QVariant, astValue)));
+        const QVariantMap ast = astValue.toMap();
+        QCOMPARE(ast.value("version").toInt(), 1);
+        const QVariantList any = ast.value("any").toList();
+        QCOMPARE(any.size(), 3);
+        QCOMPARE(any.at(0).toMap().value("field").toString(), QStringLiteral("rating"));
+        QCOMPARE(any.at(1).toMap().value("field").toString(), QStringLiteral("tag"));
+        QCOMPARE(any.at(2).toMap().value("key").toString(), QStringLiteral("status"));
+
+        editor->setProperty("definitions", QVariantList{
+            QVariantMap{{"key", "amount"}, {"label", "Amount"}, {"value_type", "number"}},
+            QVariantMap{{"key", "enabled"}, {"label", "Enabled"}, {"value_type", "boolean"}}
+        });
+        editor->setProperty("groupMode", QStringLiteral("all"));
+        editor->setProperty("clauses", QVariantList{
+            QVariantMap{{"kind", "property"}, {"key", "amount"}, {"op", "gte"}, {"value", "2.5"}},
+            QVariantMap{{"kind", "property"}, {"key", "enabled"}, {"op", "eq"}, {"value", "true"}}
+        });
+        QVariant typedValid;
+        QVERIFY(QMetaObject::invokeMethod(editor, "validate", Q_RETURN_ARG(QVariant, typedValid)));
+        QVERIFY(typedValid.toBool());
+        QVariant typedAstValue;
+        QVERIFY(QMetaObject::invokeMethod(editor, "buildQuery", Q_RETURN_ARG(QVariant, typedAstValue)));
+        const QVariantList typedClauses = typedAstValue.toMap().value("all").toList();
+        QCOMPARE(typedClauses.at(0).toMap().value("value").toDouble(), 2.5);
+        QCOMPARE(typedClauses.at(1).toMap().value("value").toBool(), true);
+
+        editor->setProperty("clauses", QVariantList{
+            QVariantMap{{"kind", "property"}, {"key", ""}, {"op", "eq"}, {"value", "x"}}
+        });
+        QVariant invalid;
+        QVERIFY(QMetaObject::invokeMethod(editor, "validate", Q_RETURN_ARG(QVariant, invalid)));
+        QVERIFY(!invalid.toBool());
+        QVERIFY(editor->property("validationError").toString().contains(QStringLiteral("property")));
+    }
+
+    void testSavedViewsQmlPreservesRowsAndRefreshesInvalidations()
+    {
+        QFile bar(QStringLiteral(TEST_SOURCE_DIR "/src/qml/knowledge/SavedViewsBar.qml"));
+        QVERIFY(bar.open(QIODevice::ReadOnly));
+        const QString source = QString::fromUtf8(bar.readAll());
+        QVERIFY(source.contains(QStringLiteral("viewsModel.view(row)")));
+        QVERIFY(source.contains(QStringLiteral("onRowInvalidated")));
+        QVERIFY(source.contains(QStringLiteral("root.queryModel.refresh()")));
+        QVERIFY(source.contains(QStringLiteral("root.viewsModel.reload()")));
+        QVERIFY(source.contains(QStringLiteral("shortcutMap[\"save_view\"] || \"Ctrl+Shift+S\"")));
+        QVERIFY(!source.contains(QStringLiteral("Alt+1")));
+        QVERIFY(source.contains(QStringLiteral("root.revertActive()")));
+
+        QFile editor(QStringLiteral(TEST_SOURCE_DIR "/src/qml/knowledge/KnowledgeQueryEditor.qml"));
+        QVERIFY(editor.open(QIODevice::ReadOnly));
+        const QString editorSource = QString::fromUtf8(editor.readAll());
+        QVERIFY(editorSource.contains(QStringLiteral("function validate()")));
+        QVERIFY(editorSource.contains(QStringLiteral("function buildQuery()")));
+        QVERIFY(editorSource.contains(QStringLiteral("field: \"property\"")));
+        QVERIFY(editorSource.contains(QStringLiteral("field: \"tag\"")));
+        QVERIFY(editorSource.contains(QStringLiteral("field: \"rating\"")));
+
+        QFile main(QStringLiteral(TEST_SOURCE_DIR "/src/qml/Main.qml"));
+        QVERIFY(main.open(QIODevice::ReadOnly));
+        const QString mainSource = QString::fromUtf8(main.readAll());
+        QVERIFY(mainSource.contains(QStringLiteral("Knowledge.SavedViewsBar")));
+        QVERIFY(mainSource.contains(QStringLiteral("viewsModel: typeof savedViews")));
+        QVERIFY(mainSource.contains(QStringLiteral("queryModel: typeof knowledgeQuery")));
+    }
 };
 
 QTEST_MAIN(TestKnowledgeViews)

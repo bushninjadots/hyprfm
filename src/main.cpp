@@ -42,10 +42,12 @@
 #include "services/clipboardmanager.h"
 #include "services/draghelper.h"
 #include "models/filesystemmodel.h"
+#include "models/knowledgequerymodel.h"
 #include "models/tablistmodel.h"
 #include "models/bookmarkmodel.h"
 #include "models/devicemodel.h"
 #include "models/recentfilesmodel.h"
+#include "models/savedviewsmodel.h"
 #include "models/searchresultsmodel.h"
 #include "models/searchproxymodel.h"
 #include "services/searchservice.h"
@@ -1142,6 +1144,8 @@ int main(int argc, char *argv[])
         millerPreviewModel->setKnowledgeService(knowledge);
         millerPreviewModel->setShowHidden(config->showHidden());
         millerPreviewModel->setHiddenLast(config->hiddenLast());
+        auto *knowledgeQuery = new KnowledgeQueryModel(knowledge, w);
+        auto *savedViews = new SavedViewsModel(knowledge, w);
         mark("fsModels populated");
         QObject::connect(config, &ConfigManager::configChanged, w,
                          [=]() {
@@ -1173,6 +1177,8 @@ int main(int argc, char *argv[])
         context->setContextProperty("tabModel", w->tabModel);
         context->setContextProperty("sessionState", w->sessionState);
         context->setContextProperty("fsModel", fsModel);
+        context->setContextProperty("knowledgeQuery", knowledgeQuery);
+        context->setContextProperty("savedViews", savedViews);
         context->setContextProperty("splitFsModel", splitFsModel);
         context->setContextProperty("millerParentModel", millerParentModel);
         context->setContextProperty("millerPreviewModel", millerPreviewModel);

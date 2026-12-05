@@ -4923,6 +4923,48 @@ ApplicationWindow {
         }
     }
 
+    // ── Saved knowledge views (Task 7b) ─────────────────────────────────────
+    // This stays directly after the inspector wiring as one isolated block.
+    // The top margin reserves a real row beneath the breadcrumb without
+    // changing the existing main layout tree.
+    Knowledge.SavedViewsBar {
+        id: savedViewsBar
+        objectName: "savedViewsBar"
+        x: toolbar.mapToItem(root.contentItem, 0, 0).x
+        y: toolbar.mapToItem(root.contentItem, 0, toolbar.height).y
+        width: toolbar.width
+        height: implicitHeight
+        z: 8
+        viewsModel: typeof savedViews !== "undefined" ? savedViews : null
+        queryModel: typeof knowledgeQuery !== "undefined" ? knowledgeQuery : null
+        service: typeof knowledge !== "undefined" ? knowledge : null
+        currentPath: root.panePath(root.activePane)
+        currentViewType: tabModel.activeTab ? tabModel.activeTab.viewMode : "grid"
+    }
+    Binding {
+        contentArea.Layout.topMargin: savedViewsBar.visible ? savedViewsBar.implicitHeight : 0
+    }
+    Connections {
+        target: toolbar.filterPanel
+        ignoreUnknownSignals: true
+        function onPropertyFilterChanged(clause) {
+            if (clause.action === "saveAsView") {
+                savedViewsBar.namingView = true
+                return
+            }
+            if (typeof knowledgeQuery === "undefined")
+                return
+            const current = knowledgeQuery.query || {}
+            const clauses = Array.isArray(current.all) ? current.all.slice()
+                : Object.keys(current).some((key) => key !== "version") ? [current] : []
+            clauses.push(clause)
+            knowledgeQuery.query = { version: 1, all: clauses }
+            knowledgeQuery.refresh()
+            savedViewsBar.currentQuery = knowledgeQuery.query
+            savedViews.modified = true
+        }
+    }
+
     Item {
         id: sidebarTooltipLayer
         anchors.fill: parent
