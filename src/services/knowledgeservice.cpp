@@ -234,14 +234,12 @@ public slots:
         case BackupDatabase: {
             const QFileInfo dbInfo(m_dbPath);
             const QString backupFolder = dbInfo.absolutePath() + QStringLiteral("/backups");
-            QString destination = backupFolder + QStringLiteral("/knowledge-")
-                + QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"))
-                + QStringLiteral(".sqlite");
+            const QString base = backupFolder + QStringLiteral("/knowledge-")
+                + QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
+            QString destination = base + QStringLiteral(".sqlite");
             // Two backups in the same second must not overwrite each other.
             for (int n = 1; QFileInfo::exists(destination); ++n)
-                destination = backupFolder + QStringLiteral("/knowledge-")
-                    + QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"))
-                    + QStringLiteral("-%1.sqlite").arg(n);
+                destination = base + QStringLiteral("-%1.sqlite").arg(n);
             ok = m_store->backupTo(destination, &error);
             emit databaseBackupReady(id, ok ? destination : QString(), ok ? QString() : error);
             break;
@@ -479,12 +477,21 @@ int KnowledgeService::requestPropertyDefinitions()
 QVariantMap KnowledgeService::databaseInfo() const
 {
     const QFileInfo info(m_dbPath);
+    qint64 size = info.exists() ? info.size() : 0;
+    const QFileInfo wal(m_dbPath + QStringLiteral("-wal"));
+    if (wal.exists())
+        size += wal.size();
     return {
         {QStringLiteral("path"), m_dbPath},
-        {QStringLiteral("size"), info.exists() ? info.size() : qint64(0)},
+        {QStringLiteral("size"), size},
         {QStringLiteral("folder"), info.absolutePath()},
         {QStringLiteral("backupFolder"), info.absolutePath() + QStringLiteral("/backups")},
     };
+}
+
+QUrl KnowledgeService::databaseFolderUrl() const
+{
+    return QUrl::fromLocalFile(QFileInfo(m_dbPath).absolutePath());
 }
 
 int KnowledgeService::backupDatabase()

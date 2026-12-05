@@ -127,7 +127,6 @@ Window {
     readonly property var inspectorLayoutLabels: ["Auto", "Dock", "Overlay"]
     readonly property var inspectorLayoutValues: ["auto", "dock", "overlay"]
     property var knowledgeDefinitions: []
-    property bool knowledgeDefinitionsLoaded: false
     property bool knowledgeDefinitionsFailed: false
     property int _knowledgeDefinitionsRequest: -1
     property var knowledgeDatabaseInfo: ({})
@@ -307,7 +306,6 @@ Window {
     }
 
     function refreshKnowledgeDefinitions() {
-        knowledgeDefinitionsLoaded = false
         if (typeof knowledge === "undefined" || !knowledge || knowledge.ready !== true) {
             knowledgeDefinitions = []
             knowledgeDefinitionsFailed = true
@@ -336,10 +334,9 @@ Window {
     }
 
     function openKnowledgeFolder() {
-        refreshKnowledgeDatabaseInfo()
-        const folder = knowledgeDatabaseInfo.folder
-        if (folder)
-            Qt.openUrlExternally(encodeURI("file://" + folder))
+        if (typeof knowledge !== "undefined" && knowledge
+                && typeof knowledge.databaseFolderUrl === "function")
+            Qt.openUrlExternally(knowledge.databaseFolderUrl())
     }
 
     function backupKnowledgeNow() {
@@ -646,7 +643,6 @@ Window {
             if (requestId !== root._knowledgeDefinitionsRequest)
                 return
             root.knowledgeDefinitions = rows
-            root.knowledgeDefinitionsLoaded = true
             root.knowledgeDefinitionsFailed = false
         }
 

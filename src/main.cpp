@@ -1117,8 +1117,7 @@ int main(int argc, char *argv[])
         w->sessionState->setGridColumns(session.value("gridColumns").toInt());
         w->sessionState->setRowHeightDetailed(session.value("rowHeightDetailed").toInt());
         w->sessionState->setRowHeightMiller(session.value("rowHeightMiller").toInt());
-        w->sessionState->setInspectorWidth(session.value("inspectorWidth").toInt());
-        w->sessionState->setInspectorSections(session.value("inspectorSections").toString());
+        w->sessionState->restoreInspectorState(session);
 
         const QString homePath = QStandardPaths::writableLocation(QStandardPaths::HomeLocation);
         TabModel *activeTab = w->tabModel->activeTab();
@@ -1329,8 +1328,7 @@ int main(int argc, char *argv[])
         session["gridColumns"] = sessionWindow->sessionState->gridColumns();
         session["rowHeightDetailed"] = sessionWindow->sessionState->rowHeightDetailed();
         session["rowHeightMiller"] = sessionWindow->sessionState->rowHeightMiller();
-        session["inspectorWidth"] = sessionWindow->sessionState->inspectorWidth();
-        session["inspectorSections"] = sessionWindow->sessionState->inspectorSections();
+        sessionWindow->sessionState->saveInspectorState(&session);
 
         QQuickWindow *win = sessionWindow->window;
         session["windowX"] = win->x();

@@ -34,3 +34,17 @@ void SessionState::setInspectorSections(const QString &value)
     m_inspectorSections = value;
     emit inspectorSectionsChanged();
 }
+
+void SessionState::restoreInspectorState(const QJsonObject &session)
+{
+    setInspectorWidth(session.value(QStringLiteral("inspectorWidth")).toInt());
+    setInspectorSections(session.value(QStringLiteral("inspectorSections")).toString());
+}
+
+void SessionState::saveInspectorState(QJsonObject *session) const
+{
+    if (!session)
+        return;
+    (*session)[QStringLiteral("inspectorWidth")] = m_inspectorWidth;
+    (*session)[QStringLiteral("inspectorSections")] = m_inspectorSections;
+}

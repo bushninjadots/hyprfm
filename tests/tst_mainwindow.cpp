@@ -602,6 +602,42 @@ private slots:
         QCOMPARE(panel->property("calendarDateLabels").toList().size(), 1);
     }
 
+    void testSettingsKnowledgeControlRoundTripsConfig()
+    {
+        App app;
+        QVERIFY(app.load());
+        QVERIFY(QMetaObject::invokeMethod(app.window, "openSettingsPanel"));
+        QObject *panel = app.window->findChild<QObject *>(QStringLiteral("settingsPanel"));
+        QVERIFY(panel);
+        QVERIFY(QMetaObject::invokeMethod(panel, "showSection", Q_ARG(QVariant, 3)));
+        auto *config = qobject_cast<ConfigManager *>(
+            app.engine.rootContext()->contextProperty("config").value<QObject *>());
+        QVERIFY(config);
+
+        panel->setProperty("draftReduceMotion", true);
+        panel->setProperty("draftPageAutosaveMs", 850);
+        panel->setProperty("draftBoardGroupProperty", QStringLiteral("priority"));
+        panel->setProperty("draftCalendarDateProperty", QStringLiteral("due"));
+        QVERIFY(QMetaObject::invokeMethod(panel, "applySettingsNow"));
+
+        QCOMPARE(config->reduceMotion(), true);
+        QCOMPARE(config->pageAutosaveMs(), 850);
+        QCOMPARE(config->boardGroupProperty(), QStringLiteral("priority"));
+        QCOMPARE(config->calendarDateProperty(), QStringLiteral("due"));
+
+        // The app's config manager reloads the file it wrote, and a fresh one
+        // parses the same values.
+        config->reload();
+        QCOMPARE(config->reduceMotion(), true);
+        QCOMPARE(config->pageAutosaveMs(), 850);
+        QCOMPARE(config->boardGroupProperty(), QStringLiteral("priority"));
+        QCOMPARE(config->calendarDateProperty(), QStringLiteral("due"));
+        ConfigManager reopened(config->configPath());
+        QCOMPARE(reopened.pageAutosaveMs(), 850);
+        QCOMPARE(reopened.boardGroupProperty(), QStringLiteral("priority"));
+        QVERIFY(QFile::exists(config->configPath()));
+    }
+
     void testSettingsDropdownsAreAllPopulated()
     {
         App app;

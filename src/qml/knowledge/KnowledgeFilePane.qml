@@ -593,7 +593,10 @@ FocusScope {
         }
 
         Component.onCompleted: {
-            section.expanded = root._sectionExpanded(section.sectionKey, section.defaultExpanded)
+            // An unset session key must keep the section's own default (the
+            // Metadata and File info sections are born collapsed), not the
+            // component's generic true.
+            section.expanded = root._sectionExpanded(section.sectionKey, section.expanded)
             section._ready = true
         }
 
@@ -1000,6 +1003,7 @@ FocusScope {
                     id: metaSection
                     objectName: "inspectorMetadataSection"
                     title: qsTr("Metadata")
+                    defaultExpanded: false
                     expanded: false
                     onExpandedChanged: if (expanded) root._loadMetadata()
 
@@ -1048,6 +1052,7 @@ FocusScope {
 
                 Section {
                     title: qsTr("File info")
+                    defaultExpanded: false
                     expanded: false
                     Repeater {
                         model: root.single ? [

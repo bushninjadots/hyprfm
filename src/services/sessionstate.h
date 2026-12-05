@@ -1,4 +1,5 @@
 #pragma once
+#include <QJsonObject>
 #include <QObject>
 #include <QString>
 
@@ -35,6 +36,11 @@ public:
     // Compact JSON object mapping a stable section key to its expanded bool.
     QString inspectorSections() const { return m_inspectorSections; }
     void setInspectorSections(const QString &value);
+
+    // The inspector half of session.json, shared by main.cpp and its tests so
+    // missing keys in an older file keep the defaults above.
+    void restoreInspectorState(const QJsonObject &session);
+    void saveInspectorState(QJsonObject *session) const;
 
 signals:
     void gridColumnsChanged();

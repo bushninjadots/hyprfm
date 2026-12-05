@@ -1,7 +1,9 @@
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QThread>
@@ -31,6 +33,7 @@ private slots:
     void removeViewUpdatesSavedViews();
     void propertyDefinitionsRemainAvailableAfterRestart();
     void backupDatabaseReportsAPlayableCopy();
+    void backupCollisionGetsSuffix();
 };
 
 void TestKnowledgeService::workerRunsOffGuiThread()
@@ -515,7 +518,13 @@ void TestKnowledgeService::backupDatabaseReportsAPlayableCopy()
     const QVariantMap info = service.databaseInfo();
     QCOMPARE(info.value("path").toString(), dbPath);
     QCOMPARE(info.value("folder").toString(), dir.path());
+    qint64 expectedSize = QFileInfo(dbPath).size();
+    const QFileInfo wal(dbPath + QStringLiteral("-wal"));
+    if (wal.exists())
+        expectedSize += wal.size();
+    QCOMPARE(info.value("size").toLongLong(), expectedSize);
     QVERIFY(info.value("size").toLongLong() > 0);
+    QCOMPARE(service.databaseFolderUrl().toLocalFile(), dir.path());
 
     const int backupId = service.backupDatabase();
     QTRY_COMPARE(backups.count(), 1);
@@ -544,6 +553,41 @@ void TestKnowledgeService::backupDatabaseReportsAPlayableCopy()
         QCOMPARE(query.value(0).toInt(), 4);
     }
     QSqlDatabase::removeDatabase(connection);
+}
+
+void TestKnowledgeService::backupCollisionGetsSuffix()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString backupFolder = dir.filePath(QStringLiteral("backups"));
+    QVERIFY(QDir().mkpath(backupFolder));
+
+    // Pre-create the exact second-resolution names the worker can choose. The
+    // worker must then pick the -N suffix instead of overwriting.
+    const QDateTime now = QDateTime::currentDateTime();
+    for (int i = 0; i <= 5; ++i) {
+        const QString stem = QStringLiteral("knowledge-")
+            + now.addSecs(i).toString(QStringLiteral("yyyyMMdd-HHmmss"));
+        QFile seed(backupFolder + QLatin1Char('/') + stem + QStringLiteral(".sqlite"));
+        QVERIFY(seed.open(QIODevice::WriteOnly));
+        seed.write("occupied");
+    }
+
+    KnowledgeService service(dir.filePath("knowledge.sqlite"));
+    QSignalSpy finished(&service, &KnowledgeService::operationFinished);
+    QSignalSpy backups(&service, &KnowledgeService::databaseBackupReady);
+    QTRY_VERIFY(service.ready());
+    const int id = service.backupDatabase();
+    QTRY_COMPARE(backups.count(), 1);
+    QCOMPARE(backups.first().at(0).toInt(), id);
+    QCOMPARE(backups.first().at(2).toString(), QString());
+    const QString path = backups.first().at(1).toString();
+    const QRegularExpression suffixed(
+        QStringLiteral(R"(knowledge-\d{8}-\d{6}-\d+\.sqlite$)"));
+    QVERIFY2(suffixed.match(path).hasMatch(), qPrintable(path));
+    QVERIFY(QFileInfo::exists(path));
+    QTRY_COMPARE(finished.count(), 1);
+    QVERIFY(finished.first().at(1).toBool());
 }
 
 QTEST_GUILESS_MAIN(TestKnowledgeService)

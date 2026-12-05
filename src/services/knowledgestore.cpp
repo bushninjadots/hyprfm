@@ -1612,8 +1612,16 @@ bool KnowledgeStore::backupTo(const QString &destination, QString *error)
         return false;
     }
     const QString parent = QFileInfo(destination).absolutePath();
+    const bool parentExisted = QFileInfo::exists(parent);
     if (!QDir().mkpath(parent)) {
         setError(error, QStringLiteral("could not create backup folder: %1").arg(parent));
+        return false;
+    }
+    // Backups contain page text and paths; keep them owner-only.
+    if (!parentExisted
+        && !QFile::setPermissions(parent, QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                           | QFileDevice::ExeOwner)) {
+        setError(error, QStringLiteral("could not restrict backup folder permissions"));
         return false;
     }
 
@@ -1626,6 +1634,11 @@ bool KnowledgeStore::backupTo(const QString &destination, QString *error)
     QSqlQuery backup(m_db);
     if (!backup.exec(QStringLiteral("VACUUM INTO '%1'").arg(quoted))) {
         setError(error, describeSqlError(backup.lastError()));
+        return false;
+    }
+    if (!QFile::setPermissions(destination, QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+        QFile::remove(destination);
+        setError(error, QStringLiteral("could not restrict backup file permissions"));
         return false;
     }
     return true;

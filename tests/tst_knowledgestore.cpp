@@ -1740,6 +1740,18 @@ void TestKnowledgeStore::backupCreatesConsistentCopy()
     QVERIFY(QFileInfo::exists(backup));
     QVERIFY(QFileInfo(backup).size() > 0);
 
+    const QFile::Permissions dirPerms = QFileInfo(QFileInfo(backup).absolutePath()).permissions();
+    QVERIFY(dirPerms.testFlag(QFileDevice::ReadOwner));
+    QVERIFY(dirPerms.testFlag(QFileDevice::WriteOwner));
+    QVERIFY(dirPerms.testFlag(QFileDevice::ExeOwner));
+    QVERIFY(!dirPerms.testFlag(QFileDevice::ReadGroup));
+    QVERIFY(!dirPerms.testFlag(QFileDevice::ReadOther));
+    const QFile::Permissions filePerms = QFileInfo(backup).permissions();
+    QVERIFY(filePerms.testFlag(QFileDevice::ReadOwner));
+    QVERIFY(filePerms.testFlag(QFileDevice::WriteOwner));
+    QVERIFY(!filePerms.testFlag(QFileDevice::ReadGroup));
+    QVERIFY(!filePerms.testFlag(QFileDevice::ReadOther));
+
     RawConnection raw(backup);
     QVERIFY2(raw.open(&error), qPrintable(error));
     bool ok = false;

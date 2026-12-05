@@ -1091,6 +1091,19 @@ private slots:
         QCOMPARE(restoredMetadata->property("expanded").toBool(), false);
     }
 
+    void testInspectorSectionsStayCollapsedWithoutSessionState()
+    {
+        Pane p;
+        QVERIFY(p.load(1));
+        p.start();
+        QQuickItem *metadata = p.item(QStringLiteral("inspectorMetadataSection"));
+        QQuickItem *fileInfo = p.item(QStringLiteral("inspectorSection:File info"));
+        QVERIFY(metadata);
+        QVERIFY(fileInfo);
+        QTRY_COMPARE(metadata->property("expanded").toBool(), false);
+        QCOMPARE(fileInfo->property("expanded").toBool(), false);
+    }
+
     // ── Main.qml wiring ────────────────────────────────────────────────────
 
 private:
@@ -1538,7 +1551,8 @@ private:
             ctx->setContextProperty("runtimeFeatures", new RuntimeFeaturesService(&owner));
             ctx->setContextProperty("dependencies", new DependencyChecker(&owner));
             session = new SessionState(&owner);
-            ctx->setContextProperty("sessionState", session);            ctx->setContextProperty("knowledge", &knowledge);
+            ctx->setContextProperty("sessionState", session);
+            ctx->setContextProperty("knowledge", &knowledge);
             ctx->setContextProperty("knowledgeQuery", &query);
             ctx->setContextProperty("savedViews", &views);
             engine.load(QUrl::fromLocalFile(QStringLiteral(TEST_SOURCE_DIR "/src/qml/Main.qml")));
@@ -1631,6 +1645,61 @@ private slots:
         const int after = app.window->property("inspectorWidth").toInt();
         QVERIFY(after > before);
         QCOMPARE(app.session->inspectorWidth(), after);
+    }
+
+    void testSessionFileRoundTripsInspectorState()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        SessionState saved;
+        saved.setInspectorWidth(357);
+        saved.setInspectorSections(QStringLiteral("{\"Tags\":false,\"Metadata\":true}"));
+
+        QJsonObject session;
+        saved.saveInspectorState(&session);
+        QFile file(dir.filePath(QStringLiteral("session.json")));
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write(QJsonDocument(session).toJson(QJsonDocument::Compact));
+        file.close();
+
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QJsonObject readBack = QJsonDocument::fromJson(file.readAll()).object();
+        file.close();
+        SessionState restored;
+        restored.restoreInspectorState(readBack);
+        QCOMPARE(restored.inspectorWidth(), 357);
+        QCOMPARE(restored.inspectorSections(), saved.inspectorSections());
+
+        // An old file without the keys keeps the "nothing saved" defaults.
+        SessionState oldFile;
+        oldFile.restoreInspectorState(QJsonObject{{QStringLiteral("gridColumns"), 6}});
+        QCOMPARE(oldFile.inspectorWidth(), 0);
+        QCOMPARE(oldFile.inspectorSections(), QString());
+    }
+
+    void testSettingsKnowledgeDropdownsUseServiceDefinitions()
+    {
+        App app;
+        app.knowledge.definitions = {textDef("priority", "Priority", "enum", statusOptions()),
+                                     textDef("due", "Due", "date")};
+        QVERIFY(app.load());
+        QTest::qWait(200);
+        QVERIFY(QMetaObject::invokeMethod(app.window, "openSettingsPanel"));
+        QObject *panel = app.window->findChild<QObject *>(QStringLiteral("settingsPanel"));
+        QVERIFY(panel);
+        QVERIFY(QMetaObject::invokeMethod(panel, "showSection", Q_ARG(QVariant, 3)));
+
+        QTRY_COMPARE(panel->property("boardGroupLabels").toList().size(), 2);
+        QCOMPARE(panel->property("boardGroupLabels").toList().at(1).toString(),
+                 QStringLiteral("Priority"));
+        QTRY_COMPARE(panel->property("calendarDateLabels").toList().size(), 2);
+        QCOMPARE(panel->property("calendarDateLabels").toList().at(1).toString(),
+                 QStringLiteral("Due"));
+        QCOMPARE(panel->property("boardGroupValues").toList().at(1).toString(),
+                 QStringLiteral("priority"));
+        QCOMPARE(panel->property("calendarDateValues").toList().at(1).toString(),
+                 QStringLiteral("due"));
+        QVERIFY(!panel->property("knowledgeDefinitionsFailed").toBool());
     }
 
     void testConfiguredInspectorLayoutAppliesWithoutAPin()
