@@ -20,8 +20,9 @@ target_include_directories(tst_themeloader PRIVATE
 )
 target_compile_definitions(tst_themeloader PRIVATE
     THEMES_DIR="${CMAKE_SOURCE_DIR}/themes"
+    QML_SOURCE_DIR="${CMAKE_SOURCE_DIR}/src/qml"
 )
-target_link_libraries(tst_themeloader PRIVATE Qt6::Test Qt6::Core Qt6::Gui)
+target_link_libraries(tst_themeloader PRIVATE Qt6::Test Qt6::Core Qt6::Gui Qt6::Qml)
 add_test(NAME tst_themeloader COMMAND tst_themeloader)
 
 add_executable(tst_tabmodel tst_tabmodel.cpp

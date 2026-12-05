@@ -18,13 +18,14 @@ error = "#b4637a"
 rating = "#b4637a"
 focus_ring = "#b4637a"
 selection = "#f0d2cc"
-calendar_today = "#d7827e"
+# the pale accent is 2.60:1 on base: darken it for the today ring and link text.
+calendar_today = "#a34e68"
 calendar_weekend = "#f2e9e1"
 board_column = "#f2e9e1"
 board_card = "#fffaf3"
 editor_bg = "#faf4ed"
 code_bg = "#f2e9e1"
-link = "#d7827e"
+link = "#a34e68"
 
 [terminal]
 # ANSI colours 0-15 of the built-in terminal, from the Rose Pine Dawn scheme.

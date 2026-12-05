@@ -4,10 +4,77 @@
 #include <QFile>
 #include <QDir>
 #include <QSignalSpy>
+#include <QQmlComponent>
+#include <QQmlContext>
+#include <QQmlEngine>
+#include <QScopedPointer>
+#include <QUrl>
+#include <QVariantMap>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include "services/themeloader.h"
+
+// A stand-in for ThemeLoader in a real QQmlEngine: same properties, methods and
+// notify signal Theme.qml reads, but with arbitrary values so the test can prove
+// the shipped singleton resolves roles without a second hand-copied resolver.
+class StubTheme : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(QColor base READ base NOTIFY changed)
+    Q_PROPERTY(QColor mantle READ mantle NOTIFY changed)
+    Q_PROPERTY(QColor crust READ crust NOTIFY changed)
+    Q_PROPERTY(QColor surface READ surface NOTIFY changed)
+    Q_PROPERTY(QColor overlay READ overlay NOTIFY changed)
+    Q_PROPERTY(QColor text READ text NOTIFY changed)
+    Q_PROPERTY(QColor subtext READ subtext NOTIFY changed)
+    Q_PROPERTY(QColor muted READ muted NOTIFY changed)
+    Q_PROPERTY(QColor accent READ accent NOTIFY changed)
+    Q_PROPERTY(QColor success READ success NOTIFY changed)
+    Q_PROPERTY(QColor warning READ warning NOTIFY changed)
+    Q_PROPERTY(QColor error READ error NOTIFY changed)
+    Q_PROPERTY(QVariantList terminalPalette READ terminalPalette NOTIFY changed)
+    Q_PROPERTY(QVariantList labelPalette READ labelPalette NOTIFY changed)
+    Q_PROPERTY(int themeRevision READ themeRevision NOTIFY changed)
+
+public:
+    StubTheme(QMap<QString, QColor> colors, QVariantList labels, QVariantList terminal,
+              QSet<QString> declared = {})
+        : m_colors(std::move(colors))
+        , m_labels(std::move(labels))
+        , m_terminal(std::move(terminal))
+        , m_declared(std::move(declared))
+    {
+    }
+
+    QColor base() const { return m_colors.value(QStringLiteral("base")); }
+    QColor mantle() const { return m_colors.value(QStringLiteral("mantle")); }
+    QColor crust() const { return m_colors.value(QStringLiteral("crust")); }
+    QColor surface() const { return m_colors.value(QStringLiteral("surface")); }
+    QColor overlay() const { return m_colors.value(QStringLiteral("overlay")); }
+    QColor text() const { return m_colors.value(QStringLiteral("text")); }
+    QColor subtext() const { return m_colors.value(QStringLiteral("subtext")); }
+    QColor muted() const { return m_colors.value(QStringLiteral("muted")); }
+    QColor accent() const { return m_colors.value(QStringLiteral("accent")); }
+    QColor success() const { return m_colors.value(QStringLiteral("success")); }
+    QColor warning() const { return m_colors.value(QStringLiteral("warning")); }
+    QColor error() const { return m_colors.value(QStringLiteral("error")); }
+    QVariantList terminalPalette() const { return m_terminal; }
+    QVariantList labelPalette() const { return m_labels; }
+    int themeRevision() const { return 1; }
+
+    Q_INVOKABLE bool hasColor(const QString &name) const { return m_declared.contains(name); }
+    Q_INVOKABLE QColor color(const QString &name) const { return m_colors.value(name); }
+
+signals:
+    void changed();
+
+private:
+    QMap<QString, QColor> m_colors;
+    QVariantList m_labels;
+    QVariantList m_terminal;
+    QSet<QString> m_declared;
+};
 
 namespace {
 
@@ -184,6 +251,11 @@ void verifyThemeContract(ThemeLoader &loader, const QString &themeLabel)
              qPrintable(themeLabel + QStringLiteral(": rating/base contrast %1").arg(contrastRatio(rating, base))));
     QVERIFY2(contrastRatio(focusRing, boardCard) >= 3.0,
              qPrintable(themeLabel + QStringLiteral(": focus_ring/board_card contrast %1").arg(contrastRatio(focusRing, boardCard))));
+    // Links are body text (UX §4.2) and the today ring must stay visible.
+    QVERIFY2(contrastRatio(link, base) >= 4.5,
+             qPrintable(themeLabel + QStringLiteral(": link/base contrast %1").arg(contrastRatio(link, base))));
+    QVERIFY2(contrastRatio(calendarToday, base) >= 3.0,
+             qPrintable(themeLabel + QStringLiteral(": calendar_today/base contrast %1").arg(contrastRatio(calendarToday, base))));
 
     // Every theme must expose eight usable label slots, and the picked text
     // must stay readable on the slot fill.
@@ -244,6 +316,83 @@ bool writeFile(const QString &path, const QByteArray &body)
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
         return false;
     return file.write(body) == body.size();
+}
+
+// Publish the real src/qml/theme/Theme.qml as an importable singleton in a
+// temporary module directory, so the test exercises the shipped file.
+bool installThemeQmlModule(const QString &importRoot)
+{
+    if (!QDir().mkpath(importRoot + QStringLiteral("/HyprFM")))
+        return false;
+    const QString themeQml = QStringLiteral(QML_SOURCE_DIR "/theme/Theme.qml");
+    if (!QFile::copy(themeQml, importRoot + QStringLiteral("/HyprFM/Theme.qml")))
+        return false;
+    return writeFile(importRoot + QStringLiteral("/HyprFM/qmldir"),
+                     "module HyprFM\nsingleton Theme 1.0 Theme.qml\n");
+}
+
+QVariantMap themeProbeConfig()
+{
+    return {
+        {"radiusSmall", 4},      {"radiusMedium", 8},    {"radiusLarge", 12},
+        {"transparencyEnabled", false}, {"transparencyLevel", 0.9},
+        {"animationsEnabled", false},   {"animDurationFast", 0},
+        {"animDuration", 0},     {"animDurationSlow", 0},
+        {"animCurveEnter", "OutCubic"}, {"animCurveExit", "InCubic"},
+        {"animCurveTransition", "InOutCubic"},
+    };
+}
+
+QString colorName(const QColor &color)
+{
+    return color.name(QColor::HexArgb);
+}
+
+QMap<QString, QColor> probeBaseRoles()
+{
+    return {
+        {"base", QColor("#101418")},    {"mantle", QColor("#0b0e12")},
+        {"crust", QColor("#07090c")},   {"surface", QColor("#1a2028")},
+        {"overlay", QColor("#2a3340")}, {"text", QColor("#e8eef5")},
+        {"subtext", QColor("#c5d0dc")}, {"muted", QColor("#7d8896")},
+        {"accent", QColor("#7cc4ff")},  {"success", QColor("#4ade80")},
+        {"warning", QColor("#fbbf24")}, {"error", QColor("#f87171")},
+    };
+}
+
+QObject *createThemeProbe(QQmlEngine &engine, StubTheme &stub, const QString &baseDir)
+{
+    engine.rootContext()->setContextProperty("theme", &stub);
+    engine.rootContext()->setContextProperty("config", themeProbeConfig());
+    QQmlComponent component(&engine);
+    component.setData(QByteArray(R"(
+        import QtQuick
+        import HyprFM
+        QtObject {
+            property color cRating: Theme.rating
+            property color cFocus: Theme.focusRing
+            property color cSelection: Theme.selection
+            property color cToday: Theme.calendarToday
+            property color cWeekend: Theme.calendarWeekend
+            property color cColumn: Theme.boardColumn
+            property color cCard: Theme.boardCard
+            property color cEditor: Theme.editorBg
+            property color cCode: Theme.codeBg
+            property color cLink: Theme.link
+            property var palette: Theme.labelPalette
+            property color fill0: Theme.labelFill(0)
+            property color fill7: Theme.labelFill(7)
+            property color fill9: Theme.labelFill(9)
+            property color text0: Theme.labelText(0)
+            property color mixed: Theme.mix(Theme.base, Theme.accent, 0.30)
+        }
+    )"), QUrl::fromLocalFile(baseDir + QStringLiteral("/probe.qml")));
+    QObject *probe = component.create();
+    if (!probe) {
+        for (const auto &error : component.errors())
+            qWarning().noquote() << error.toString();
+    }
+    return probe;
 }
 
 } // namespace
@@ -722,6 +871,138 @@ private slots:
                                        "accent = \"#ff8844\"\n"));
         loader.loadTheme(minimalPath, {});
         verifyThemeContract(loader, QStringLiteral("minimal"));
+    }
+
+    // The real Theme.qml singleton, loaded into a QQmlEngine with a stub loader.
+    // This is the mechanical link between the shipped fallback code and the
+    // contract: a wrong guard, slot order or mix factor fails here.
+    void testThemeQmlResolvesDerivedRoles()
+    {
+        QTemporaryDir dir;
+        QVERIFY(installThemeQmlModule(dir.path()));
+
+        const QMap<QString, QColor> roles = probeBaseRoles();
+        QVariantList terminal;
+        for (int i = 0; i < 16; ++i)
+            terminal.append(QColor::fromHslF(std::fmod(0.03 + i * 0.06, 1.0), 0.60, 0.60));
+
+        StubTheme stub(roles, {}, terminal);
+        QQmlEngine engine;
+        engine.addImportPath(dir.path());
+        QScopedPointer<QObject> probe(createThemeProbe(engine, stub, dir.path()));
+        QVERIFY(probe);
+
+        const QColor base = roles.value("base");
+        const QColor accent = roles.value("accent");
+        QCOMPARE(colorName(probe->property("cRating").value<QColor>()), colorName(accent));
+        QCOMPARE(colorName(probe->property("cFocus").value<QColor>()), colorName(accent));
+        QCOMPARE(colorName(probe->property("cToday").value<QColor>()), colorName(accent));
+        QCOMPARE(colorName(probe->property("cLink").value<QColor>()), colorName(accent));
+        QCOMPARE(colorName(probe->property("cSelection").value<QColor>()), colorName(mix(base, accent, 0.30)));
+        QCOMPARE(colorName(probe->property("cWeekend").value<QColor>()), colorName(roles.value("mantle")));
+        QCOMPARE(colorName(probe->property("cColumn").value<QColor>()), colorName(roles.value("mantle")));
+        QCOMPARE(colorName(probe->property("cCard").value<QColor>()), colorName(roles.value("surface")));
+        QCOMPARE(colorName(probe->property("cEditor").value<QColor>()), colorName(base));
+        QCOMPARE(colorName(probe->property("cCode").value<QColor>()), colorName(roles.value("mantle")));
+
+        // No [labels]: the eight slots come from terminal ANSI 1,2,3,4,5,6,9,10.
+        const int ansi[] = {1, 2, 3, 4, 5, 6, 9, 10};
+        const QVariantList palette = probe->property("palette").toList();
+        QCOMPARE(palette.size(), 8);
+        for (int i = 0; i < 8; ++i)
+            QCOMPARE(colorName(palette.at(i).value<QColor>()),
+                     colorName(terminal.at(ansi[i]).value<QColor>()));
+
+        const QColor fill0Expected = mix(base, terminal.at(1).value<QColor>(), 0.18);
+        QCOMPARE(colorName(probe->property("fill0").value<QColor>()), colorName(fill0Expected));
+        QCOMPARE(colorName(probe->property("fill7").value<QColor>()),
+                 colorName(mix(base, terminal.at(10).value<QColor>(), 0.18)));
+        // 9 wraps to slot 1, i.e. the palette's second entry.
+        QCOMPARE(colorName(probe->property("fill9").value<QColor>()),
+                 colorName(mix(base, terminal.at(2).value<QColor>(), 0.18)));
+        QCOMPARE(colorName(probe->property("text0").value<QColor>()),
+                 colorName(higherContrast(roles.value("text"), base, fill0Expected)));
+        QCOMPARE(colorName(probe->property("mixed").value<QColor>()), colorName(mix(base, accent, 0.30)));
+    }
+
+    void testThemeQmlHonoursOverrides()
+    {
+        QTemporaryDir dir;
+        QVERIFY(installThemeQmlModule(dir.path()));
+
+        QMap<QString, QColor> roles = probeBaseRoles();
+        const QMap<QString, QString> overrides{
+            {"rating", "#ffd166"},          {"focus_ring", "#4cc9f0"},
+            {"selection", "#264653"},       {"calendar_today", "#f4a261"},
+            {"calendar_weekend", "#2a9d8f"}, {"board_column", "#e9c46a"},
+            {"board_card", "#264653"},      {"editor_bg", "#1d3557"},
+            {"code_bg", "#457b9d"},         {"link", "#a8dadc"},
+            {"tag_fill", "#243447"},        {"tag_text", "#f0f6fc"},
+        };
+        QSet<QString> declared;
+        for (auto it = overrides.cbegin(); it != overrides.cend(); ++it) {
+            roles.insert(it.key(), QColor(it.value()));
+            declared.insert(it.key());
+        }
+        QVariantList labels;
+        for (int i = 0; i < 8; ++i)
+            labels.append(QColor::fromHslF(i / 8.0, 0.6, 0.55));
+
+        StubTheme stub(roles, labels, {}, declared);
+        QQmlEngine engine;
+        engine.addImportPath(dir.path());
+        QScopedPointer<QObject> probe(createThemeProbe(engine, stub, dir.path()));
+        QVERIFY(probe);
+
+        const QMap<QString, QString> probes{
+            {"rating", "cRating"},          {"focus_ring", "cFocus"},
+            {"selection", "cSelection"},    {"calendar_today", "cToday"},
+            {"calendar_weekend", "cWeekend"}, {"board_column", "cColumn"},
+            {"board_card", "cCard"},        {"editor_bg", "cEditor"},
+            {"code_bg", "cCode"},           {"link", "cLink"},
+        };
+        for (auto it = probes.cbegin(); it != probes.cend(); ++it)
+            QCOMPARE(colorName(probe->property(it.value().toLatin1().constData()).value<QColor>()),
+                     colorName(roles.value(it.key())));
+
+        QCOMPARE(probe->property("palette").toList().size(), 8);
+        for (int i = 0; i < 8; ++i)
+            QCOMPARE(colorName(probe->property("palette").toList().at(i).value<QColor>()),
+                     colorName(labels.at(i).value<QColor>()));
+
+        // Explicit tag_fill/tag_text replace the derived chip colours.
+        QCOMPARE(colorName(probe->property("fill0").value<QColor>()), colorName(roles.value("tag_fill")));
+        QCOMPARE(colorName(probe->property("fill7").value<QColor>()), colorName(roles.value("tag_fill")));
+        QCOMPARE(colorName(probe->property("text0").value<QColor>()), colorName(roles.value("tag_text")));
+    }
+
+    void testThemeQmlOklchLabelFallback()
+    {
+        QTemporaryDir dir;
+        QVERIFY(installThemeQmlModule(dir.path()));
+
+        // No [labels] and no terminal palette: the shipped OKLCH derivation.
+        StubTheme stub(probeBaseRoles(), {}, {});
+        QQmlEngine engine;
+        engine.addImportPath(dir.path());
+        QScopedPointer<QObject> probe(createThemeProbe(engine, stub, dir.path()));
+        QVERIFY(probe);
+
+        const QVariantList palette = probe->property("palette").toList();
+        QCOMPARE(palette.size(), 8);
+        for (const QVariant &entry : palette)
+            QVERIFY(entry.value<QColor>().isValid());
+
+        const QMap<QString, QColor> roles = probeBaseRoles();
+        QCOMPARE(colorName(palette.at(0).value<QColor>()), colorName(roles.value("accent")));
+        QCOMPARE(colorName(palette.at(1).value<QColor>()), colorName(roles.value("success")));
+        QCOMPARE(colorName(palette.at(2).value<QColor>()), colorName(roles.value("subtext")));
+        QVERIFY(colorName(palette.at(3).value<QColor>()) != colorName(palette.at(0).value<QColor>()));
+
+        const QColor fill0Expected = mix(roles.value("base"), roles.value("accent"), 0.18);
+        QCOMPARE(colorName(probe->property("fill0").value<QColor>()), colorName(fill0Expected));
+        QCOMPARE(colorName(probe->property("text0").value<QColor>()),
+                 colorName(higherContrast(roles.value("text"), roles.value("base"), fill0Expected)));
     }
 };
 

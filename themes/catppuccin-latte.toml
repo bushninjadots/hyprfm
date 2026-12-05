@@ -24,7 +24,8 @@ board_column = "#e6e9ef"
 board_card = "#ccd0da"
 editor_bg = "#eff1f5"
 code_bg = "#e6e9ef"
-link = "#1e66f5"
+# accent darkened for link text: the raw accent is only 4.34:1 on base.
+link = "#1b5fe8"
 
 [terminal]
 # ANSI colours 0-15 of the built-in terminal, from the Catppuccin Latte scheme.
