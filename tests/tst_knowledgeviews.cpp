@@ -42,6 +42,37 @@
 #include "services/sessionstate.h"
 #include "services/undomanager.h"
 
+// Replaces only the undo facade in the whole-window test so destructive
+// shortcuts can be observed without performing filesystem operations.
+class UndoManagerProbe : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(bool canUndo READ canUndo NOTIFY stackChanged)
+    Q_PROPERTY(bool canRedo READ canRedo NOTIFY stackChanged)
+public:
+    bool canUndo() const { return false; }
+    bool canRedo() const { return false; }
+    int trashCalls = 0;
+    QStringList trashedPaths;
+
+    Q_INVOKABLE int trashFiles(const QStringList &paths)
+    {
+        ++trashCalls;
+        trashedPaths = paths;
+        return trashCalls;
+    }
+    Q_INVOKABLE int copyResolvedItems(const QVariantList &) { return -1; }
+    Q_INVOKABLE int moveResolvedItems(const QVariantList &) { return -1; }
+    Q_INVOKABLE bool rename(const QString &, const QString &) { return false; }
+    Q_INVOKABLE void createFolder(const QString &, const QString &) {}
+    Q_INVOKABLE void createFile(const QString &, const QString &) {}
+    Q_INVOKABLE void undo() {}
+    Q_INVOKABLE void redo() {}
+
+signals:
+    void stackChanged();
+};
+
 // Same QML surface as KnowledgeService; answers asynchronously like the real
 // worker, keeps rows in memory and records every write.
 class KnowledgeStub : public QObject
@@ -1222,6 +1253,11 @@ private:
         QObject owner;
         KnowledgeStub knowledge;
         QueryStub query;
+        UndoManagerProbe undoProbe;
+        bool useUndoProbe = false;
+        QString initialFilePath;
+        TabListModel *tabs = nullptr;
+        FileSystemModel *fileModel = nullptr;
         QQmlApplicationEngine engine;
         QQuickWindow *window = nullptr;
 
@@ -1245,13 +1281,16 @@ private:
             auto *config = new ConfigManager(configDir + "/config.toml", &owner, themeDirs);
             auto *theme = new ThemeLoader(&owner);
             theme->loadTheme(config->theme(), themeDirs);
-            auto *tabModel = new TabListModel(&owner);
+            tabs = new TabListModel(&owner);
+            if (!initialFilePath.isEmpty())
+                tabs->activeTab()->navigateTo(initialFilePath);
             auto *bookmarks = new BookmarkModel(&owner);
             auto *fileOps = new FileOperations(&owner);
             auto *undoManager = new UndoManager(fileOps, &owner);
             auto *clipboard = new ClipboardManager(&owner);
-            auto *fsModel = new FileSystemModel(&owner);
-            fsModel->setRootPath(QStringLiteral(TEST_SOURCE_DIR "/src"));
+            fileModel = new FileSystemModel(&owner);
+            fileModel->setRootPath(initialFilePath.isEmpty()
+                ? QStringLiteral(TEST_SOURCE_DIR "/src") : initialFilePath);
             auto *splitFsModel = new FileSystemModel(&owner);
             auto *millerParentModel = new FileSystemModel(&owner);
             auto *millerPreviewModel = new FileSystemModel(&owner);
@@ -1279,13 +1318,14 @@ private:
             QQmlContext *ctx = engine.rootContext();
             ctx->setContextProperty("config", config);
             ctx->setContextProperty("theme", theme);
-            ctx->setContextProperty("tabModel", tabModel);
+            ctx->setContextProperty("tabModel", tabs);
             ctx->setContextProperty("bookmarks", bookmarks);
             ctx->setContextProperty("fileOps", fileOps);
-            ctx->setContextProperty("undoManager", undoManager);
+            ctx->setContextProperty("undoManager", useUndoProbe
+                ? static_cast<QObject *>(&undoProbe) : static_cast<QObject *>(undoManager));
             ctx->setContextProperty("clipboard", clipboard);
             ctx->setContextProperty("dragHelper", dragHelper);
-            ctx->setContextProperty("fsModel", fsModel);
+            ctx->setContextProperty("fsModel", fileModel);
             ctx->setContextProperty("splitFsModel", splitFsModel);
             ctx->setContextProperty("millerParentModel", millerParentModel);
             ctx->setContextProperty("millerPreviewModel", millerPreviewModel);
@@ -2371,6 +2411,84 @@ private slots:
         enterList();
         QVERIFY(QMetaObject::invokeMethod(app.window, "deactivateKnowledgeListView"));
         inFiles();
+    }
+
+    void testKnowledgeListIgnoresHiddenFileSelectionForDelete()
+    {
+        App app;
+        app.useUndoProbe = true;
+        QVERIFY(app.home.isValid());
+        app.initialFilePath = app.home.path();
+        const QString path = app.home.filePath(QStringLiteral("selected-before-list.txt"));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("safe test file");
+        file.close();
+        QVERIFY(app.load());
+
+        QTRY_COMPARE(app.fileModel->rootPath(), app.home.path());
+        int selectedRow = -1;
+        QTRY_VERIFY(([&] {
+            for (int row = 0; row < app.fileModel->rowCount(); ++row) {
+                if (app.fileModel->filePath(row) == path) {
+                    selectedRow = row;
+                    return true;
+                }
+            }
+            return false;
+        })());
+
+        QQuickItem *fileView = app.activeSubView();
+        QVERIFY(fileView);
+        fileView->setProperty("selectedIndices", QVariantList{selectedRow});
+        QVariant selectedValue;
+        QVERIFY(QMetaObject::invokeMethod(app.window, "getSelectedPaths",
+            Q_RETURN_ARG(QVariant, selectedValue), Q_ARG(QVariant, QStringLiteral("primary"))));
+        QCOMPARE(selectedValue.toStringList(), QStringList{path});
+        QVERIFY(QMetaObject::invokeMethod(app.window, "updateSelectionStatus"));
+        QCOMPARE(app.window->property("currentSelectedCount").toInt(), 1);
+
+        QVERIFY(QMetaObject::invokeMethod(app.window, "activateKnowledgeListView"));
+        QTRY_VERIFY(app.window->property("knowledgeViewActive").toBool());
+        QVERIFY(QMetaObject::invokeMethod(app.window, "getSelectedPaths",
+            Q_RETURN_ARG(QVariant, selectedValue), Q_ARG(QVariant, QStringLiteral("primary"))));
+        QVERIFY(selectedValue.toStringList().isEmpty());
+        QVERIFY(QMetaObject::invokeMethod(app.window, "getSelectedItems",
+            Q_RETURN_ARG(QVariant, selectedValue), Q_ARG(QVariant, QStringLiteral("primary"))));
+        QVERIFY(selectedValue.toList().isEmpty());
+        QCOMPARE(app.window->property("currentSelectedCount").toInt(), 0);
+        QVERIFY(fileView->property("selectedIndices").toList().isEmpty());
+
+        QTest::keyClick(app.window, Qt::Key_Delete);
+        QTest::qWait(100);
+        QCOMPARE(app.undoProbe.trashCalls, 0);
+        QVERIFY(QFileInfo::exists(path));
+
+        QVERIFY(QMetaObject::invokeMethod(app.window, "deactivateKnowledgeListView"));
+        fileView->setProperty("selectedIndices", QVariantList{selectedRow});
+        QVERIFY(QMetaObject::invokeMethod(app.window, "setKnowledgeView",
+            Q_ARG(QVariant, QStringLiteral("board"))));
+        QTRY_COMPARE(app.query.m_viewType, QStringLiteral("board"));
+        QVERIFY(app.window->property("knowledgeOverlayActive").toBool());
+        QVERIFY(QMetaObject::invokeMethod(app.window, "getSelectedPaths",
+            Q_RETURN_ARG(QVariant, selectedValue), Q_ARG(QVariant, QStringLiteral("primary"))));
+        QVERIFY(selectedValue.toStringList().isEmpty());
+        QCOMPARE(app.window->property("currentSelectedCount").toInt(), 0);
+        QVERIFY(fileView->property("selectedIndices").toList().isEmpty());
+        QTest::keyClick(app.window, Qt::Key_Delete);
+        QTest::qWait(100);
+        QCOMPARE(app.undoProbe.trashCalls, 0);
+        QVERIFY(QFileInfo::exists(path));
+
+        QVERIFY(QMetaObject::invokeMethod(app.window, "setKnowledgeView",
+            Q_ARG(QVariant, QStringLiteral("board")))); // toggles back to file mode
+        QTRY_COMPARE(app.query.m_viewType, QStringLiteral("list"));
+        QVERIFY(!app.window->property("knowledgeOverlayActive").toBool());
+        fileView->setProperty("selectedIndices", QVariantList{selectedRow});
+        QTest::keyClick(app.window, Qt::Key_Delete);
+        QTRY_COMPARE(app.undoProbe.trashCalls, 1);
+        QCOMPARE(app.undoProbe.trashedPaths, QStringList{path});
+        QVERIFY(QFileInfo::exists(path)); // the probe records the action without touching disk
     }
 
     void testListEnterOpensThroughTheWindow()

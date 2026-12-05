@@ -1124,6 +1124,14 @@ ApplicationWindow {
     }
 
     function updateSelectionStatus() {
+        if (root.knowledgeOverlayActive) {
+            cancelSelectedSizeRequest()
+            currentSelectedCount = 0
+            currentSelectedSize = ""
+            currentSelectedSizePending = false
+            return
+        }
+
         var subView = activeSubView()
 
         if (!subView || !subView.selectedIndices) {
@@ -1174,6 +1182,9 @@ ApplicationWindow {
     // ── Helper: collect selected file paths from active view ─────────────────
     function getSelectedPaths(pane) {
         var paths = []
+        if (root.knowledgeOverlayActive)
+            return paths
+
         var targetPane = pane || activePane
         var view = fileViewForPane(targetPane)
         if (!view) return paths
@@ -1193,6 +1204,9 @@ ApplicationWindow {
 
     function getSelectedItems(pane) {
         var items = []
+        if (root.knowledgeOverlayActive)
+            return items
+
         var targetPane = pane || activePane
         var view = fileViewForPane(targetPane)
         if (!view) return items
@@ -3515,6 +3529,9 @@ ApplicationWindow {
     // that set its own query keeps it. The same key again, or Ctrl+1/2/3,
     // goes back to the file view.
     readonly property var knowledgeQueryModel: typeof knowledgeQuery !== "undefined" ? knowledgeQuery : null
+    readonly property bool knowledgeOverlayActive: root.knowledgeViewActive
+        || (root.knowledgeQueryModel
+            && ["board", "calendar", "gallery"].indexOf(root.knowledgeQueryModel.viewType) >= 0)
     property bool knowledgeFolderScoped: false
     readonly property string knowledgeFolder: root.panePath(root.activePane)
 
@@ -3552,6 +3569,7 @@ ApplicationWindow {
             }
             m.viewType = type
             m.refresh()
+            root.clearFileSelectionForKnowledgeView()
         }
         root.scheduleActivePaneFocus()
         Qt.callLater(function() {
@@ -3620,6 +3638,12 @@ ApplicationWindow {
     // switching to board / calendar / gallery, so their same-key toggle still
     // lands in the file view.
     property bool knowledgeViewActive: false
+    function clearFileSelectionForKnowledgeView() {
+        const fileSelection = root.activeSubView()
+        if (fileSelection && typeof fileSelection.clearSelection === "function")
+            fileSelection.clearSelection()
+        root.updateSelectionStatus()
+    }
     function activateKnowledgeListView() {
         const m = root.knowledgeQueryModel
         if (!m)
@@ -3627,6 +3651,7 @@ ApplicationWindow {
         if (m.viewType !== "list")
             m.viewType = "list"
         root.knowledgeViewActive = true
+        root.clearFileSelectionForKnowledgeView()
         root.scheduleActivePaneFocus()
         Qt.callLater(function() {
             const pane = root.activeFileView()
