@@ -1,5 +1,7 @@
 #include "knowledgestore.h"
 
+#include <algorithm>
+
 #include <QDate>
 #include <QDateTime>
 #include <QDir>
@@ -1275,6 +1277,96 @@ QVariantMap KnowledgeStore::pageRecordForFile(const QString &fileId, QString *er
         record[QStringLiteral("exists")] = true;
     }
     return record;
+}
+
+QVariantMap KnowledgeStore::pageRecordForPath(const QString &path, QString *error) const
+{
+    setError(error, QString());
+    QVariantMap record{{QStringLiteral("markdown"), QString()},
+                       {QStringLiteral("updated_ms"), qint64(0)},
+                       {QStringLiteral("exists"), false}};
+    if (!ready(error))
+        return record;
+    const QString pathKey = normalizePathKey(path);
+    if (pathKey.isEmpty())
+        return record;
+    QSqlQuery query(m_db);
+    if (!run(query, QStringLiteral("SELECT p.body_markdown, p.updated_ms FROM pages p "
+                                   "JOIN files f ON f.file_id = p.file_id WHERE f.path_key = ?"),
+             {pathKey}, error)) {
+        return record;
+    }
+    if (query.next()) {
+        record[QStringLiteral("markdown")] = query.value(0).toString();
+        record[QStringLiteral("updated_ms")] = query.value(1).toLongLong();
+        record[QStringLiteral("exists")] = true;
+    }
+    return record;
+}
+
+KnowledgeStore::PageSaveResult KnowledgeStore::savePageIfVersion(const QString &fileId,
+                                                                 const QString &markdown,
+                                                                 qint64 expectedUpdatedMs,
+                                                                 QString *error)
+{
+    setError(error, QString());
+    PageSaveResult result;
+    if (!ready(error))
+        return result;
+    if (!beginTransaction(error))
+        return result;
+
+    QSqlQuery file(m_db);
+    if (!run(file, QStringLiteral("SELECT path FROM files WHERE file_id = ?"), {fileId}, error)) {
+        rollbackTransaction();
+        return result;
+    }
+    if (!file.next()) {
+        rollbackTransaction();
+        setError(error, QStringLiteral("no file exists with that identity"));
+        return result;
+    }
+    QString title = QFileInfo(file.value(0).toString()).fileName();
+    if (title.isEmpty())
+        title = QStringLiteral("Page");
+
+    QSqlQuery current(m_db);
+    if (!run(current, QStringLiteral("SELECT body_markdown, updated_ms FROM pages WHERE file_id = ?"),
+             {fileId}, error)) {
+        rollbackTransaction();
+        return result;
+    }
+    const bool exists = current.next();
+    const qint64 storedMs = exists ? current.value(1).toLongLong() : 0;
+    if (expectedUpdatedMs >= 0 && storedMs != expectedUpdatedMs) {
+        rollbackTransaction();
+        result.status = PageSaveStatus::Conflict;
+        result.updatedMs = storedMs;
+        result.currentMarkdown = exists ? current.value(0).toString() : QString();
+        return result;
+    }
+
+    // Strictly increasing, so two writes in the same millisecond (or a clock
+    // step back) still read as different versions.
+    const qint64 now = std::max(nowMs(), storedMs + 1);
+    QSqlQuery upsert(m_db);
+    if (!run(upsert,
+             QStringLiteral("INSERT INTO pages (page_id, file_id, title, body_markdown, "
+                            "sort_order, created_ms, updated_ms) VALUES (?, ?, ?, ?, 0, ?, ?) "
+                            "ON CONFLICT(page_id) DO UPDATE SET "
+                            "body_markdown = excluded.body_markdown, "
+                            "updated_ms = excluded.updated_ms"),
+             {fileId, fileId, title, markdown, now, now}, error)) {
+        rollbackTransaction();
+        return result;
+    }
+    if (!commitTransaction(error)) {
+        rollbackTransaction();
+        return result;
+    }
+    result.status = PageSaveStatus::Saved;
+    result.updatedMs = now;
+    return result;
 }
 
 bool KnowledgeStore::saveView(const QVariantMap &view, QString *error)

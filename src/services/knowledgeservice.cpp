@@ -135,8 +135,22 @@ public slots:
         }
         case SavePage: {
             const QString path = p.value(QStringLiteral("path")).toString();
+            const qint64 expected = p.value(QStringLiteral("expected"), qint64(-1)).toLongLong();
             const QString fileId = m_store->fileIdForPath(path, &error);
-            if (!fileId.isEmpty()) ok = m_store->savePage(fileId, p.value(QStringLiteral("markdown")).toString(), &error);
+            KnowledgeStore::PageSaveResult saved;
+            if (!fileId.isEmpty())
+                saved = m_store->savePageIfVersion(fileId, p.value(QStringLiteral("markdown")).toString(),
+                                                   expected, &error);
+            ok = saved.status == KnowledgeStore::PageSaveStatus::Saved;
+            const bool conflict = saved.status == KnowledgeStore::PageSaveStatus::Conflict;
+            if (conflict)
+                error = QStringLiteral("conflict");
+            emit pageSaved(id, QVariantMap{
+                {QStringLiteral("path"), path},
+                {QStringLiteral("status"), ok ? QStringLiteral("saved") : conflict ? QStringLiteral("conflict") : QStringLiteral("failed")},
+                {QStringLiteral("updated_ms"), saved.updatedMs},
+                {QStringLiteral("markdown"), saved.currentMarkdown},
+                {QStringLiteral("error"), ok ? QString() : error}});
             if (ok) changedPath = KnowledgeStore::normalizePathKey(path);
             break;
         }
@@ -172,9 +186,10 @@ public slots:
             break;
         }
         case RequestPage: {
+            // R23b: a non-creating lookup, and nothing at all for non-local
+            // paths (normalizePathKey would turn sftp:// into a bogus local key).
             const QString path = p.value(QStringLiteral("path")).toString();
-            const QString fileId = m_store->fileIdForPath(path, &error);
-            QVariantMap page = fileId.isEmpty() ? QVariantMap() : m_store->pageRecordForFile(fileId, &error);
+            QVariantMap page = isLocalAbsoluteFilePath(path) ? m_store->pageRecordForPath(path, &error) : QVariantMap();
             page.insert(QStringLiteral("path"), path);
             if (!page.contains(QStringLiteral("markdown"))) {
                 page.insert(QStringLiteral("markdown"), QString());
@@ -233,6 +248,7 @@ signals:
     void tagsReady(int requestId, const QVariantList &tags);
     void pageReady(int requestId, const QVariantMap &page);
     void queryReady(int requestId, const QVariantMap &result);
+    void pageSaved(int requestId, const QVariantMap &result);
     void operationStarted(int requestId, QThread *executingThread);
 
 private:
@@ -245,6 +261,12 @@ private:
                                            {QStringLiteral("markdown"), QString()},
                                            {QStringLiteral("updated_ms"), qint64(0)},
                                            {QStringLiteral("exists"), false}});
+        else if (operation == SavePage)
+            emit pageSaved(id, QVariantMap{{QStringLiteral("path"), payload.value(QStringLiteral("path")).toString()},
+                                           {QStringLiteral("status"), QStringLiteral("failed")},
+                                           {QStringLiteral("updated_ms"), qint64(0)},
+                                           {QStringLiteral("markdown"), QString()},
+                                           {QStringLiteral("error"), error.isEmpty() ? QStringLiteral("knowledge store unavailable") : error}});
         else if (operation == RequestTags) emit tagsReady(id, {});
         else if (operation == RequestSavedViews) emit savedViewsReady(id, {});
         else if (operation == RequestPropertyDefinitions) emit definitionsReady(id, {});
@@ -293,6 +315,8 @@ KnowledgeService::KnowledgeService(const QString &dbPath, QObject *parent)
             this, &KnowledgeService::definitionsReady, Qt::QueuedConnection);
     connect(m_worker, &KnowledgeServiceWorker::tagsReady,
             this, &KnowledgeService::tagsReady, Qt::QueuedConnection);
+    connect(m_worker, &KnowledgeServiceWorker::pageSaved,
+            this, &KnowledgeService::pageSaved, Qt::QueuedConnection);
     connect(m_worker, &KnowledgeServiceWorker::pageReady,
             this, &KnowledgeService::pageReady, Qt::QueuedConnection);
     connect(m_worker, &KnowledgeServiceWorker::queryReady,
@@ -334,7 +358,13 @@ int KnowledgeService::enqueuePathOperation(int operation, QVariantMap payload, c
         if (isLocalAbsoluteFilePath(path)) continue;
 
         const int id = nextRequestId();
-        QMetaObject::invokeMethod(this, [this, id] {
+        QMetaObject::invokeMethod(this, [this, id, operation, path] {
+            if (operation == SavePage)
+                emit pageSaved(id, QVariantMap{{QStringLiteral("path"), path},
+                                               {QStringLiteral("status"), QStringLiteral("failed")},
+                                               {QStringLiteral("updated_ms"), qint64(0)},
+                                               {QStringLiteral("markdown"), QString()},
+                                               {QStringLiteral("error"), QStringLiteral("read-only path")}});
             emit operationFinished(id, false, QStringLiteral("read-only path"));
         }, Qt::QueuedConnection);
         return id;
@@ -374,9 +404,10 @@ int KnowledgeService::setValue(const QString &path, const QString &key, const QV
     return enqueuePathOperation(SetValue, {{QStringLiteral("path"), path}, {QStringLiteral("key"), key}, {QStringLiteral("value"), value}}, {path});
 }
 
-int KnowledgeService::savePage(const QString &path, const QString &markdown)
+int KnowledgeService::savePage(const QString &path, const QString &markdown, qint64 expectedUpdatedMs)
 {
-    return enqueuePathOperation(SavePage, {{QStringLiteral("path"), path}, {QStringLiteral("markdown"), markdown}}, {path});
+    return enqueuePathOperation(SavePage, {{QStringLiteral("path"), path}, {QStringLiteral("markdown"), markdown},
+                                           {QStringLiteral("expected"), expectedUpdatedMs}}, {path});
 }
 
 int KnowledgeService::saveView(const QVariantMap &view)

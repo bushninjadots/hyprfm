@@ -11,6 +11,7 @@
 #include <QImage>
 #include <QRegularExpression>
 #include <QQmlExpression>
+#include <QQmlComponent>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -152,10 +153,33 @@ public:
     qint64 clock = 1000;
     int pageRequests = 0;
     void externalSave(const QString &path, const QString &markdown) { pages[path] = {markdown, ++clock}; }
-    Q_INVOKABLE int savePage(const QString &path, const QString &markdown)
+    // Conditional like the store (R23a): the version check and the write happen
+    // together at call time; the answer arrives later (saveDelayMs) like a worker's.
+    int saveDelayMs = 0;
+    Q_INVOKABLE int savePage(const QString &path, const QString &markdown, qint64 expected = -1)
     {
-        return write(path, QStringLiteral("savePage|%1|%2").arg(path, markdown),
-                     [=] { pages[path] = {markdown, ++clock}; });
+        const int id = ++nextId;
+        const qint64 stored = pages.contains(path) ? pages[path].second : 0;
+        QVariantMap result{{"path", path}};
+        bool ok = true;
+        if (failPaths.contains(path)) {
+            ok = false;
+            calls << QStringLiteral("savePageFailed|%1").arg(path);
+            result.insert({{"status", "failed"}, {"updated_ms", 0}, {"markdown", QString()}, {"error", "disk full"}});
+        } else if (expected >= 0 && stored != expected) {
+            ok = false;
+            calls << QStringLiteral("conflict|%1|%2").arg(path, markdown);
+            result.insert({{"status", "conflict"}, {"updated_ms", stored}, {"markdown", pages.value(path).first}, {"error", "conflict"}});
+        } else {
+            calls << QStringLiteral("savePage|%1|%2").arg(path, markdown);
+            pages[path] = {markdown, ++clock};
+            result.insert({{"status", "saved"}, {"updated_ms", clock}, {"markdown", QString()}, {"error", QString()}});
+        }
+        QTimer::singleShot(saveDelayMs, this, [=] {
+            emit pageSaved(id, result);
+            emit operationFinished(id, ok, ok ? QString() : result.value("error").toString());
+        });
+        return id;
     }
     Q_INVOKABLE int requestPage(const QString &path)
     {
@@ -202,6 +226,7 @@ signals:
     void savedViewsReady(int requestId, const QVariantList &rows);
     void definitionsReady(int requestId, const QVariantList &rows);
     void pageReady(int requestId, const QVariantMap &page);
+    void pageSaved(int requestId, const QVariantMap &result);
 
 private:
     int write(const QString &path, const QString &call, const std::function<void()> &apply)
@@ -749,13 +774,15 @@ private:
         KnowledgeStub stub;
         QQuickItem *root = nullptr;
         QString path;
+        QString otherPath;
         QSignalSpy *closes = nullptr;
 
         ~Page() { delete closes; }
         bool load(const QString &name = QStringLiteral("report.pdf"))
         {
-            h.files.createFiles({name});
+            h.files.createFiles({name, QStringLiteral("other.md")});
             path = h.files.path() + "/" + name;
+            otherPath = h.files.path() + "/other.md";
             if (!h.load(QStringLiteral("src/qml/knowledge/PageEditor.qml"), "harnessModel"))
                 return false;
             root = h.view.rootObject();
@@ -955,8 +982,10 @@ private slots:
         QMetaObject::invokeMethod(p.root, "focusEditor");
         QTRY_VERIFY(p.editor()->hasActiveFocus());
         p.type("draft");
+        p.stub.saveDelayMs = 300;                                    // keep the save in flight
         QTest::keyClick(&p.h.view, Qt::Key_Escape);                  // dirty: save first
         QCOMPARE(p.closes->count(), 1);
+        QVERIFY(p.root->property("saving").toBool());
         QTRY_COMPARE(p.closes->count(), 2);
         QCOMPARE(p.stub.callCount("savePage|"), 1);
         QCOMPARE(p.stub.pages[p.path].first, QStringLiteral("draft"));
@@ -972,14 +1001,87 @@ private slots:
         QVERIFY(p.shown("pageReadOnlyBanner"));
         QVERIFY(p.item("pageReadOnlyBanner")->property("message").toString().contains(QStringLiteral("remote")));
         QVERIFY(p.editor()->property("readOnly").toBool());
-        QCOMPARE(p.text(), QStringLiteral("stored"));                 // still readable
+        QCOMPARE(p.stub.pageRequests, 0);                             // R23b: never looked up
+        QCOMPARE(p.text(), QString());
+        QVERIFY(p.shown("pageEmptyState"));
         p.type("xyz");
         QTest::keyClick(&p.h.view, Qt::Key_Return);
         QTest::qWait(800);
-        QCOMPARE(p.text(), QStringLiteral("stored"));
+        QCOMPARE(p.text(), QString());
         QCOMPARE(p.stub.callCount("savePage|"), 0);
+        QCOMPARE(p.stub.pages.value(remote).first, QStringLiteral("stored"));
         QTest::keyClick(&p.h.view, Qt::Key_Escape);
         QTRY_COMPARE(p.closes->count(), 1);
+    }
+
+    // R23a: two editors on one page (the dock editor and the Quick Preview Page
+    // tab can be) both start from version N; the second save must come back as
+    // a conflict, not overwrite the first.
+    void testTwoEditorsRaceReportsAConflict()
+    {
+        Page p;
+        QVERIFY(p.load());
+        p.stub.pages[p.path] = {QStringLiteral("base"), 500};
+        QVERIFY(p.start());
+        QQmlComponent comp(p.h.view.engine(), QUrl::fromLocalFile(QStringLiteral(TEST_SOURCE_DIR "/src/qml/knowledge/PageEditor.qml")));
+        QScopedPointer<QObject> obj(comp.create(p.h.view.rootContext()));
+        QVERIFY2(obj, qPrintable(comp.errorString()));
+        auto *second = qobject_cast<QQuickItem *>(obj.data());
+        second->setParentItem(p.h.view.contentItem());
+        second->setProperty("service", QVariant::fromValue(static_cast<QObject *>(&p.stub)));
+        second->setProperty("path", p.path);
+        QTRY_VERIFY(second->property("loaded").toBool());
+        QCOMPARE(second->property("baseVersion").toLongLong(), 500);
+        QQuickItem *secondEditor = ViewHarness::findItem(second, QStringLiteral("pageTextEditor"));
+        QVERIFY(secondEditor && secondEditor != p.editor());
+
+        // Both edit from version 500 and save in the same turn.
+        p.editor()->setProperty("text", QStringLiteral("from the dock"));
+        secondEditor->setProperty("text", QStringLiteral("from quick preview"));
+        QVERIFY(QMetaObject::invokeMethod(p.root, "startSave"));
+        QVERIFY(QMetaObject::invokeMethod(second, "startSave"));
+        QTRY_COMPARE(p.stub.callCount("savePage|") + p.stub.callCount("conflict|"), 2);
+        QCOMPARE(p.stub.callCount("savePage|"), 1);
+        QCOMPARE(p.stub.callCount("conflict|"), 1);
+        QCOMPARE(p.stub.pages[p.path].first, QStringLiteral("from the dock"));     // not overwritten
+        QTRY_VERIFY(second->property("conflict").isValid() && !second->property("conflict").isNull()
+                    && second->property("conflict").toMap().value("markdown") == QStringLiteral("from the dock"));
+        QQuickItem *banner = ViewHarness::findItem(second, QStringLiteral("pageConflictBanner"));
+        QTRY_VERIFY(banner && banner->isVisible());
+        QTRY_VERIFY(p.status().startsWith(QStringLiteral("Saved ")));
+        QVERIFY(!p.shown("pageConflictBanner"));
+        second->setParentItem(nullptr);
+    }
+
+    // Switching files while a save is in flight: the old page's latest text is
+    // still written (queued behind the in-flight save) and Esc still closes.
+    void testSwitchFileWhileSavingKeepsTheOldEdit()
+    {
+        Page p;
+        QVERIFY(p.load());
+        p.stub.saveDelayMs = 400;
+        QVERIFY(p.start());
+        p.type("one");
+        QTRY_COMPARE_WITH_TIMEOUT(p.stub.callCount("savePage|"), 1, 2000);   // in flight for 400 ms
+        QVERIFY(p.root->property("saving").toBool());
+        p.type(" two");
+        p.root->setProperty("path", p.otherPath);                            // switch before it lands
+        QTRY_COMPARE_WITH_TIMEOUT(p.stub.pages.value(p.path).first, QStringLiteral("one two"), 3000);
+        QCOMPARE(p.stub.callCount("conflict|"), 0);
+        QTRY_VERIFY(p.root->property("loaded").toBool());
+        QCOMPARE(p.root->property("path").toString(), p.otherPath);
+        QCOMPARE(p.text(), QString());
+
+        // The new page saves and Esc waits for it, then closes.
+        p.root->forceActiveFocus();
+        QMetaObject::invokeMethod(p.root, "focusEditor");
+        QTRY_VERIFY(p.editor()->hasActiveFocus());
+        p.type("b");
+        QTest::keyClick(&p.h.view, Qt::Key_Escape);
+        QTRY_COMPARE_WITH_TIMEOUT(p.closes->count(), 1, 3000);
+        QCOMPARE(p.stub.pages.value(p.otherPath).first, QStringLiteral("b"));
+        QCOMPARE(p.stub.pages.value(p.path).first, QStringLiteral("one two"));
+        QVERIFY(!p.root->property("saving").toBool());
     }
 
     void testUnavailableStoreMakesThePageReadOnly()

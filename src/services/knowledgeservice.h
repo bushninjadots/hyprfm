@@ -35,7 +35,9 @@ public:
     Q_INVOKABLE int defineProperty(const QString &key, const QString &label,
                                    const QString &type, const QVariantList &options = {});
     Q_INVOKABLE int setValue(const QString &path, const QString &key, const QVariant &value);
-    Q_INVOKABLE int savePage(const QString &path, const QString &markdown);
+    // expectedUpdatedMs < 0 = unconditional. Otherwise the store writes only if
+    // the page is still at that version; pageSaved reports saved or conflict.
+    Q_INVOKABLE int savePage(const QString &path, const QString &markdown, qint64 expectedUpdatedMs = -1);
     Q_INVOKABLE int saveView(const QVariantMap &view);
     Q_INVOKABLE int removeView(const QString &viewId);
     Q_INVOKABLE int relinkFile(const QString &oldPath, const QString &newPath);
@@ -65,6 +67,10 @@ signals:
     // page: {path, markdown, updated_ms, exists}; updated_ms is 0 for no page.
     void pageReady(int requestId, const QVariantMap &page);
     void queryReady(int requestId, const QVariantMap &result);
+    // result: {path, status: "saved"|"conflict"|"failed", updated_ms, markdown, error}.
+    // On conflict, markdown/updated_ms are the stored page. Emitted before
+    // operationFinished (which reports ok=false, error "conflict" for a conflict).
+    void pageSaved(int requestId, const QVariantMap &result);
 
     // Diagnostic/test seam: the argument is the executing worker QThread.
     void operationStarted(int requestId, QThread *executingThread);

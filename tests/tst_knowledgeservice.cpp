@@ -24,6 +24,8 @@ private slots:
     void errorsReturnOnGuiThread();
     void pathMutatorsRejectUrlSchemesWithoutCreatingRows();
     void requestTagsReturnsUsageAndRequestPageRoundTrips();
+    void conditionalSavePageReportsConflict();
+    void requestPageNeverCreatesFileRows();
     void removeViewUpdatesSavedViews();
     void propertyDefinitionsRemainAvailableAfterRestart();
 };
@@ -321,6 +323,98 @@ void TestKnowledgeService::requestTagsReturnsUsageAndRequestPageRoundTrips()
     QTRY_COMPARE(finished.count(), 8);
     QVERIFY(finished.last().at(1).toBool());
 
+}
+
+// R23a: the store checks the version and writes in one transaction; a stale
+// expected version comes back as a typed conflict and leaves the page alone.
+void TestKnowledgeService::conditionalSavePageReportsConflict()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    KnowledgeService service(dir.filePath("knowledge.sqlite"));
+    QTRY_VERIFY(service.ready());
+    QSignalSpy saved(&service, &KnowledgeService::pageSaved);
+    QSignalSpy finished(&service, &KnowledgeService::operationFinished);
+    QSignalSpy pageReady(&service, &KnowledgeService::pageReady);
+    const QString path = dir.filePath(QStringLiteral("race.md"));
+
+    // Two writers that both saw "no page yet" (version 0).
+    const int first = service.savePage(path, QStringLiteral("first"), 0);
+    const int second = service.savePage(path, QStringLiteral("second"), 0);
+    QTRY_COMPARE(saved.count(), 2);
+    QCOMPARE(saved.at(0).at(0).toInt(), first);
+    const QVariantMap a = saved.at(0).at(1).toMap();
+    QCOMPARE(a.value("status").toString(), QStringLiteral("saved"));
+    const qint64 v1 = a.value("updated_ms").toLongLong();
+    QVERIFY(v1 > 0);
+    QCOMPARE(saved.at(1).at(0).toInt(), second);
+    const QVariantMap b = saved.at(1).at(1).toMap();
+    QCOMPARE(b.value("status").toString(), QStringLiteral("conflict"));
+    QCOMPARE(b.value("updated_ms").toLongLong(), v1);
+    QCOMPARE(b.value("markdown").toString(), QStringLiteral("first"));
+    QTRY_COMPARE(finished.count(), 2);
+    QVERIFY(finished.at(0).at(1).toBool());
+    QVERIFY(!finished.at(1).at(1).toBool());
+    QCOMPARE(finished.at(1).at(2).toString(), QStringLiteral("conflict"));
+
+    // The stored page is still the first writer's.
+    service.requestPage(path);
+    QTRY_COMPARE(pageReady.count(), 1);
+    QCOMPARE(pageReady.first().at(1).toMap().value("markdown").toString(), QStringLiteral("first"));
+
+    // Writing against the current version succeeds, and versions strictly increase
+    // even within one millisecond.
+    service.savePage(path, QStringLiteral("third"), v1);
+    QTRY_COMPARE(saved.count(), 3);
+    QCOMPARE(saved.at(2).at(1).toMap().value("status").toString(), QStringLiteral("saved"));
+    const qint64 v2 = saved.at(2).at(1).toMap().value("updated_ms").toLongLong();
+    QVERIFY(v2 > v1);
+    service.savePage(path, QStringLiteral("fourth"), v2);
+    QTRY_COMPARE(saved.count(), 4);
+    QVERIFY(saved.at(3).at(1).toMap().value("updated_ms").toLongLong() > v2);
+
+    // Unconditional (-1) keeps the old behaviour.
+    service.savePage(path, QStringLiteral("forced"));
+    QTRY_COMPARE(saved.count(), 5);
+    QCOMPARE(saved.at(4).at(1).toMap().value("status").toString(), QStringLiteral("saved"));
+}
+
+// R23b: reading a page never inserts a files row: not for sftp:// or trash://
+// (which normalizePathKey would turn into bogus local keys), not for a local
+// file without knowledge either.
+void TestKnowledgeService::requestPageNeverCreatesFileRows()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString dbPath = dir.filePath("knowledge.sqlite");
+    KnowledgeService service(dbPath);
+    QTRY_VERIFY(service.ready());
+    QSignalSpy pageReady(&service, &KnowledgeService::pageReady);
+    const QStringList paths{QStringLiteral("sftp://host/home/me/report.pdf"),
+                            QStringLiteral("trash:///report.pdf"),
+                            dir.filePath(QStringLiteral("plain.txt"))};
+    for (const QString &path : paths)
+        service.requestPage(path);
+    QTRY_COMPARE(pageReady.count(), paths.size());
+    for (int i = 0; i < paths.size(); ++i) {
+        const QVariantMap page = pageReady.at(i).at(1).toMap();
+        QCOMPARE(page.value("path").toString(), paths.at(i));
+        QVERIFY(!page.value("exists").toBool());
+        QCOMPARE(page.value("updated_ms").toLongLong(), 0);
+    }
+
+    const QString connection = QStringLiteral("page-read-inspect-%1")
+        .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+    {
+        QSqlDatabase inspection = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection);
+        inspection.setDatabaseName(dbPath);
+        QVERIFY(inspection.open());
+        QSqlQuery query(inspection);
+        QVERIFY(query.exec(QStringLiteral("SELECT COUNT(*) FROM files")));
+        QVERIFY(query.next());
+        QCOMPARE(query.value(0).toInt(), 0);
+    }
+    QSqlDatabase::removeDatabase(connection);
 }
 
 void TestKnowledgeService::removeViewUpdatesSavedViews()

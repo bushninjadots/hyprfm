@@ -6,10 +6,13 @@ import Quill as Q
 // Per-file Markdown page, stored in the knowledge database (no sidecar file).
 // Edit / Preview / Split (Ctrl+Shift+M). Monospace, soft-wrapped editor with
 // list continuation on Enter, Tab / Shift+Tab indent and scoped Ctrl+B / I / K.
-// Autosave runs 500 ms after the last keystroke. Before writing it re-reads
-// the stored page: if its updated_ms moved past the version this editor
-// started from, nothing is written and the conflict banner offers Keep mine /
-// Load theirs / Show diff. Nothing is ever merged silently.
+// Autosave runs 500 ms after the last keystroke. Every write is conditional
+// (savePage with the version this editor last saw, R23a): the store checks
+// and writes in one transaction, so if the page moved on - another editor,
+// the Quick Preview Page tab, another process - nothing is written and the
+// conflict banner offers Keep mine / Load theirs / Show diff. Saves are queued
+// per path with one in flight, so switching files flushes the old page's
+// latest text instead of dropping it. Read-only pages are never loaded (R23b).
 FocusScope {
     id: root
     objectName: "pageEditor"
@@ -32,7 +35,7 @@ FocusScope {
     property bool exists: false
     property bool loaded: false
     property bool dirty: false
-    property bool saving: false
+    readonly property bool saving: _inflight !== null || _queue.length > 0
     property var conflict: null             // {markdown, updated_ms}
     property bool showDiff: false
     property string statusText: ""
@@ -40,10 +43,11 @@ FocusScope {
     readonly property string fileName: _baseName(root.path)
 
     property int _loadRequest: -1
-    property int _checkRequest: -1
-    property int _saveRequest: -1
-    property int _versionRequest: -1
-    property var _chain: null               // {path, text, base} of the save in flight
+    property var _inflight: null            // {id, path, text}
+    property var _queue: []                 // [{path, text}], latest text per path
+    property var _versions: ({})            // path -> last known updated_ms
+    property string _loadedPath: ""         // the path editor.text belongs to
+    property bool _loadedEditable: false
     property bool _settingText: false
     property bool _closeAfterSave: false
     property int _suggestion: 0
@@ -115,33 +119,74 @@ FocusScope {
         root.showDiff = false
         root.statusText = ""
         root.statusIsError = false
-        if (!root.serviceReady || root.path === "") {
-            root._setText("")
+        root.dirty = false
+        root.exists = false
+        root.baseVersion = 0
+        root._loadRequest = -1
+        root._setText("")
+        root._loadedPath = root.path
+        // computed here: inside onPathChanged the editable binding may not have re-run yet
+        root._loadedEditable = root.serviceReady && !root.readOnly && root.path !== ""
+        if (!root.serviceReady || root.path === "")
+            return
+        if (root.readOnly) {                // R23b: no lookup for remote/trash/picker paths
+            root.loaded = true
             return
         }
         root._loadRequest = root.service.requestPage(root.path)
     }
 
-    function startSave() {
-        if (!root.editable || !root.dirty || root.saving || root.conflict)
+    function _setVersion(path, v) {
+        const next = Object.assign({}, root._versions)
+        next[path] = v
+        root._versions = next
+        if (path === root.path)
+            root.baseVersion = v
+    }
+
+    // Queue the latest text for a path; a queued entry for the same path is replaced.
+    function queueSave(path, text) {
+        root._queue = root._queue.filter(e => e.path !== path).concat([{ path: path, text: text }])
+        root._pump()
+    }
+
+    function _pump() {
+        if (root._inflight !== null || root._queue.length === 0 || !root.serviceReady)
             return
-        if (!root.exists && editor.text === "") {
-            root.dirty = false
-            return
+        const e = root._queue[0]
+        root._queue = root._queue.slice(1)
+        const base = root._versions[e.path] !== undefined ? root._versions[e.path] : 0
+        if (e.path === root.path) {
+            root.statusIsError = false
+            root.statusText = qsTr("Saving…")
         }
-        root._chain = { path: root.path, text: editor.text, base: root.baseVersion }
-        root.saving = true
-        root.statusIsError = false
-        root.statusText = qsTr("Saving…")
-        root._checkRequest = root.service.requestPage(root.path)
+        root._inflight = { id: -1, path: e.path, text: e.text }
+        const id = root.service.savePage(e.path, e.text, base)
+        root._inflight = { id: id, path: e.path, text: e.text }
+    }
+
+    function _checkClose() {
+        if (root._closeAfterSave && !root.saving && !root.dirty && !root.conflict) {
+            root._closeAfterSave = false
+            root.closeRequested()
+        }
+    }
+
+    function startSave() {
+        if (!root.editable || !root.dirty || root.conflict || root._loadedPath !== root.path)
+            return
+        root.dirty = false
+        if (!root.exists && editor.text === "" && root._versions[root.path] === undefined)
+            return
+        root.queueSave(root.path, editor.text)
     }
 
     function requestClose() {
         saveTimer.stop()
-        if (root.dirty && root.editable && !root.conflict) {
+        if (root.dirty && root.editable && !root.conflict)
+            root.startSave()
+        if (root.saving && !root.conflict) {
             root._closeAfterSave = true
-            if (!root.saving)
-                root.startSave()
             return
         }
         root.closeRequested()
@@ -150,18 +195,18 @@ FocusScope {
     function keepMine() {
         if (!root.conflict)
             return
-        root.baseVersion = root.conflict.updated_ms
+        root._setVersion(root.path, root.conflict.updated_ms)
         root.conflict = null
         root.showDiff = false
-        root.dirty = true
-        root.startSave()
+        root.dirty = false
+        root.queueSave(root.path, editor.text)
     }
 
     function loadTheirs() {
         if (!root.conflict)
             return
         root._setText(root.conflict.markdown)
-        root.baseVersion = root.conflict.updated_ms
+        root._setVersion(root.path, root.conflict.updated_ms)
         root.exists = root.conflict.updated_ms > 0
         root.conflict = null
         root.showDiff = false
@@ -184,10 +229,11 @@ FocusScope {
     }
 
     onPathChanged: {
-        // A pending edit for the previous file is saved first (with the
-        // conflict check), then the new page loads.
-        if (root.dirty && root.editable && !root.saving && root._chain === null && root.loaded)
-            root.startSave()
+        // The previous file's unsaved text joins the queue (behind any save in
+        // flight for it) before the new page loads; nothing is dropped.
+        saveTimer.stop()
+        if (root.dirty && root.loaded && root._loadedEditable && root._loadedPath !== "" && !root.conflict)
+            root.queueSave(root._loadedPath, editor.text)
         root.load()
     }
     onServiceReadyChanged: root.load()
@@ -204,70 +250,55 @@ FocusScope {
         ignoreUnknownSignals: true
 
         function onPageReady(requestId, page) {
-            if (requestId === root._loadRequest) {
-                root._setText(page.markdown || "")
-                root.baseVersion = Number(page.updated_ms) || 0
-                root.exists = page.exists === true
-                root.dirty = false
-                root.loaded = true
-            } else if (requestId === root._checkRequest && root._chain) {
-                const stored = Number(page.updated_ms) || 0
-                if (stored !== root._chain.base) {
-                    root.saving = false
-                    root._closeAfterSave = false
-                    if (root._chain.path === root.path) {
-                        root.conflict = { markdown: page.markdown || "", updated_ms: stored }
-                        root.statusIsError = true
-                        root.statusText = qsTr("[!] Not saved: this page changed elsewhere")
-                    } else {
-                        root.statusIsError = true
-                        root.statusText = qsTr("[!] The page for %1 changed elsewhere; your edit to it was not saved")
-                            .arg(root._baseName(root._chain.path))
-                    }
-                    root._chain = null
-                } else {
-                    root._saveRequest = root.service.savePage(root._chain.path, root._chain.text)
-                }
-            } else if (requestId === root._versionRequest && root._chain) {
-                const chain = root._chain
-                root._chain = null
-                root.saving = false
-                if (chain.path !== root.path)
-                    return
-                root.baseVersion = Number(page.updated_ms) || 0
-                root.exists = page.exists === true
-                root.statusIsError = false
-                root.statusText = qsTr("Saved %1").arg(root._now())
-                if (editor.text !== chain.text) {
-                    root.dirty = true
-                    saveTimer.restart()
-                } else {
-                    root.dirty = false
-                    if (root._closeAfterSave) {
-                        root._closeAfterSave = false
-                        root.closeRequested()
-                    }
-                }
-            }
+            if (requestId !== root._loadRequest)
+                return
+            root._loadRequest = -1
+            root._setText(page.markdown || "")
+            root._setVersion(root.path, Number(page.updated_ms) || 0)
+            root.exists = page.exists === true
+            root.dirty = false
+            root.loaded = true
         }
 
-        function onOperationFinished(requestId, ok, error) {
-            if (requestId !== root._saveRequest || !root._chain)
+        function onPageSaved(requestId, result) {
+            const job = root._inflight
+            if (!job || requestId !== job.id)
                 return
-            if (ok) {
-                root._versionRequest = root.service.requestPage(root._chain.path)
-                return
+            root._inflight = null
+            const current = job.path === root.path
+            if (result.status === "saved") {
+                root._setVersion(job.path, Number(result.updated_ms) || 0)
+                if (current) {
+                    root.exists = true
+                    if (!root.saving || !root._queue.some(e => e.path === job.path)) {
+                        root.statusIsError = false
+                        root.statusText = qsTr("Saved %1").arg(root._now())
+                    }
+                }
+            } else if (result.status === "conflict") {
+                // Later queued text for that path would fail the same check; drop it.
+                root._queue = root._queue.filter(e => e.path !== job.path)
+                root._closeAfterSave = false
+                root.statusIsError = true
+                if (current) {
+                    root.conflict = { markdown: result.markdown || "", updated_ms: Number(result.updated_ms) || 0 }
+                    root.statusText = qsTr("[!] Not saved: this page changed elsewhere")
+                } else {
+                    root.statusText = qsTr("[!] The page for %1 changed elsewhere; your edit to it was not saved")
+                        .arg(root._baseName(job.path))
+                }
+            } else {
+                root._closeAfterSave = false
+                root.statusIsError = true
+                root.statusText = qsTr("[!] Couldn't save the page: %1").arg(result.error || qsTr("unknown error"))
             }
-            root._chain = null
-            root.saving = false
-            root._closeAfterSave = false
-            root.statusIsError = true
-            root.statusText = qsTr("[!] Couldn't save the page: %1").arg(error)
+            root._pump()
+            root._checkClose()
         }
 
         function onFileKnowledgeChanged(pathKey) {
             const mine = String(root.path).replace(/\/+$/, "")
-            if (pathKey !== mine || root.dirty || root.saving || root.conflict)
+            if (pathKey !== mine || root.dirty || root.saving || root.conflict || root.readOnly || !root.loaded)
                 return
             // No local edits, so taking the stored text is not a merge.
             root._loadRequest = root.service.requestPage(root.path)

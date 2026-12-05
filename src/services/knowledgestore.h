@@ -92,6 +92,21 @@ public:
     // {markdown, updated_ms, exists}. updated_ms is the page's version for
     // conflict detection: 0 when no page row exists yet.
     QVariantMap pageRecordForFile(const QString &fileId, QString *error = nullptr) const;
+    // Read-only lookup by normalized path key: never inserts a files row.
+    QVariantMap pageRecordForPath(const QString &path, QString *error = nullptr) const;
+
+    // Conditional page write (R23a). The version check and the write share one
+    // IMMEDIATE transaction, so no other writer can land between them.
+    // expectedUpdatedMs < 0 writes unconditionally; 0 means "no page yet".
+    // On Conflict, currentMarkdown/currentUpdatedMs hold the stored page.
+    enum class PageSaveStatus { Saved, Conflict, Failed };
+    struct PageSaveResult {
+        PageSaveStatus status = PageSaveStatus::Failed;
+        qint64 updatedMs = 0;
+        QString currentMarkdown;
+    };
+    PageSaveResult savePageIfVersion(const QString &fileId, const QString &markdown,
+                                     qint64 expectedUpdatedMs, QString *error = nullptr);
 
     // Saved views store a validated filter AST (never SQL) plus presentation
     // JSON. saveView() upserts by view_id, generating one when absent.
