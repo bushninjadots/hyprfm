@@ -2,6 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import HyprFM
+import Quill as Q
+import "../knowledge" as Knowledge
 
 Item {
     id: root
@@ -37,6 +39,45 @@ Item {
     signal openRequested(string path, bool isDirectory)
     signal unlockArchiveRequested(string filePath, bool retry)
     signal unlockSucceeded()
+    // I (and, until the tag popover lands, T) hands the file to the inspector.
+    signal inspectorRequested(string path)
+
+    // Preview | Page | Info. P jumps to Page; the tab resets when the preview closes.
+    property string tab: "preview"
+    readonly property var knowledgeService: typeof knowledge !== "undefined" ? knowledge : null
+    readonly property string knowledgeReadOnlyReason: {
+        if (root.isRemoteUri)
+            return qsTr("knowledge isn't stored for remote locations")
+        if (String(root.filePath).indexOf("trash:") === 0 || !!root.fileProps.originalPath)
+            return qsTr("knowledge isn't stored for items in the trash")
+        if (typeof picker !== "undefined" && picker)
+            return qsTr("knowledge can't be edited from the file picker")
+        return ""
+    }
+    property string knowledgeStatus: ""
+
+    function setTab(name) {
+        if (name === "page")
+            pageLoader.created = true
+        root.tab = name
+        if (name === "page")
+            Qt.callLater(function() { if (pageLoader.item) pageLoader.item.focusEditor() })
+        else
+            Qt.callLater(function() { root.forceActiveFocus() })
+    }
+
+    function rate(stars) {
+        if (root.knowledgeReadOnlyReason !== "") {
+            root.knowledgeStatus = qsTr("[!] Read-only: %1").arg(root.knowledgeReadOnlyReason)
+            return
+        }
+        if (!root.knowledgeService || !root.knowledgeService.ready) {
+            root.knowledgeStatus = qsTr("[!] Knowledge store unavailable")
+            return
+        }
+        root.knowledgeService.setRating(root.filePath, stars)
+        root.knowledgeStatus = stars === 0 ? qsTr("Rating cleared") : qsTr("Rated %1 of 5").arg(stars)
+    }
 
     // Set while a password the user just typed is being proved by a reload.
     property bool _unlockPending: false
@@ -321,6 +362,8 @@ Item {
             openAnim.start()
             Qt.callLater(function() { root.forceActiveFocus() })
         } else if (visible) {
+            root.tab = "preview"
+            root.knowledgeStatus = ""
             root._forgetUnlockedArchive()
             // Closing: stop any in-flight worker from doing pointless work
             // and from repainting a panel the user is no longer looking at.
@@ -337,6 +380,7 @@ Item {
         pdfHoldSource = ""
         pdfPageIndex = 0
         pdfWheelAccumulator = 0
+        knowledgeStatus = ""
         refreshPreviewData()
     }
     onFileModelChanged: {
@@ -405,6 +449,23 @@ Item {
         changePdfPage(1)
     }
     Keys.onPressed: (event) => {
+        if (!(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
+            if (event.key >= Qt.Key_0 && event.key <= Qt.Key_5) {
+                event.accepted = true
+                root.rate(event.key - Qt.Key_0)
+                return
+            }
+            if (event.key === Qt.Key_P) {
+                event.accepted = true
+                root.setTab("page")
+                return
+            }
+            if (event.key === Qt.Key_I || event.key === Qt.Key_T) {
+                event.accepted = true
+                root.inspectorRequested(root.filePath)
+                return
+            }
+        }
         if (!isPdf)
             return
         if (event.key === Qt.Key_PageUp) {
@@ -584,6 +645,15 @@ Item {
                     }
                 }
 
+                Q.Tabs {
+                    objectName: "quickPreviewTabs"
+                    Layout.fillWidth: false
+                    model: [qsTr("Preview"), qsTr("Page"), qsTr("Info")]
+                    currentIndex: root.tab === "page" ? 1 : root.tab === "info" ? 2 : 0
+                    onTabChanged: (index) => root.setTab(["preview", "page", "info"][index])
+                    Accessible.name: qsTr("Preview, Page (P) or Info")
+                }
+
                 Row {
                     spacing: 8
                     visible: root.isPdf && root.pdfPreview.pageCount > 1
@@ -733,6 +803,7 @@ Item {
                 spacing: 16
 
                 Rectangle {
+                    visible: root.tab === "preview"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     radius: Theme.radiusMedium
@@ -1221,7 +1292,31 @@ Item {
                     }
                 }
 
+                // Page tab: the same editor as Ctrl+Shift+P. Kept alive once
+                // built, so a debounced save still lands after the tab or the
+                // preview closes.
+                Loader {
+                    id: pageLoader
+                    objectName: "quickPreviewPage"
+                    property bool created: false
+                    visible: root.tab === "page"
+                    active: created
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    sourceComponent: Knowledge.PageEditor {
+                        service: root.knowledgeService
+                        path: root.filePath
+                        readOnly: root.knowledgeReadOnlyReason !== ""
+                        readOnlyReason: root.knowledgeReadOnlyReason
+                        linkCandidates: root.directoryFiles.map(p => String(p).split("/").pop())
+                        showClose: false
+                        onCloseRequested: root.setTab("preview")
+                    }
+                }
+
                 Rectangle {
+                    visible: root.tab !== "page"
+                    Layout.fillWidth: root.tab === "info"
                     Layout.preferredWidth: 300
                     Layout.minimumWidth: 280
                     Layout.fillHeight: true
@@ -1326,10 +1421,12 @@ Item {
 
             Text {
                 Layout.fillWidth: true
-                text: root.directoryFiles.length > 1
-                    ? "Use Space or Esc to close, Return to open, and Left/Right to browse nearby items"
-                    : "Use Space or Esc to close, and Return to open externally"
-                color: Theme.muted
+                text: root.knowledgeStatus !== "" ? root.knowledgeStatus
+                    : root.tab === "page" ? qsTr("Esc returns to the preview; the page saves as you type")
+                    : root.directoryFiles.length > 1
+                    ? qsTr("Space or Esc closes, Return opens, Left/Right browses. P page, I inspector, 0–5 rates")
+                    : qsTr("Space or Esc closes, Return opens externally. P page, I inspector, 0–5 rates")
+                color: root.knowledgeStatus.indexOf("[!]") === 0 ? Theme.error : Theme.muted
                 font.pointSize: Theme.fontSmall
                 horizontalAlignment: Text.AlignRight
                 wrapMode: Text.WordWrap

@@ -62,7 +62,8 @@ signals:
     void savedViewsReady(int requestId, const QVariantList &rows);
     void definitionsReady(int requestId, const QVariantList &rows);
     void tagsReady(int requestId, const QVariantList &tags);
-    void pageReady(int requestId, const QString &path, const QString &markdown);
+    // page: {path, markdown, updated_ms, exists}; updated_ms is 0 for no page.
+    void pageReady(int requestId, const QVariantMap &page);
     void queryReady(int requestId, const QVariantMap &result);
 
     // Diagnostic/test seam: the argument is the executing worker QThread.

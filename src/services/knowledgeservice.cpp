@@ -174,9 +174,15 @@ public slots:
         case RequestPage: {
             const QString path = p.value(QStringLiteral("path")).toString();
             const QString fileId = m_store->fileIdForPath(path, &error);
-            const QString markdown = fileId.isEmpty() ? QString() : m_store->pageForFile(fileId, &error);
+            QVariantMap page = fileId.isEmpty() ? QVariantMap() : m_store->pageRecordForFile(fileId, &error);
+            page.insert(QStringLiteral("path"), path);
+            if (!page.contains(QStringLiteral("markdown"))) {
+                page.insert(QStringLiteral("markdown"), QString());
+                page.insert(QStringLiteral("updated_ms"), qint64(0));
+                page.insert(QStringLiteral("exists"), false);
+            }
             ok = error.isEmpty();
-            emit pageReady(id, path, markdown);
+            emit pageReady(id, page);
             break;
         }
         case RequestTags: {
@@ -225,7 +231,7 @@ signals:
     void savedViewsReady(int requestId, const QVariantList &rows);
     void definitionsReady(int requestId, const QVariantList &rows);
     void tagsReady(int requestId, const QVariantList &tags);
-    void pageReady(int requestId, const QString &path, const QString &markdown);
+    void pageReady(int requestId, const QVariantMap &page);
     void queryReady(int requestId, const QVariantMap &result);
     void operationStarted(int requestId, QThread *executingThread);
 
@@ -235,7 +241,10 @@ private:
     {
         if (operation == RequestKnowledge) emit knowledgeBatchReady(id, {});
         else if (operation == RequestPage)
-            emit pageReady(id, payload.value(QStringLiteral("path")).toString(), {});
+            emit pageReady(id, QVariantMap{{QStringLiteral("path"), payload.value(QStringLiteral("path")).toString()},
+                                           {QStringLiteral("markdown"), QString()},
+                                           {QStringLiteral("updated_ms"), qint64(0)},
+                                           {QStringLiteral("exists"), false}});
         else if (operation == RequestTags) emit tagsReady(id, {});
         else if (operation == RequestSavedViews) emit savedViewsReady(id, {});
         else if (operation == RequestPropertyDefinitions) emit definitionsReady(id, {});

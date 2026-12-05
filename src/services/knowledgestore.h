@@ -89,6 +89,9 @@ public:
     // is the file_id, and sort_order is kept for a later multi-page extension.
     bool savePage(const QString &fileId, const QString &markdown, QString *error = nullptr);
     QString pageForFile(const QString &fileId, QString *error = nullptr) const;
+    // {markdown, updated_ms, exists}. updated_ms is the page's version for
+    // conflict detection: 0 when no page row exists yet.
+    QVariantMap pageRecordForFile(const QString &fileId, QString *error = nullptr) const;
 
     // Saved views store a validated filter AST (never SQL) plus presentation
     // JSON. saveView() upserts by view_id, generating one when absent.

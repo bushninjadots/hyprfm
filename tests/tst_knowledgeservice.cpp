@@ -302,8 +302,11 @@ void TestKnowledgeService::requestTagsReturnsUsageAndRequestPageRoundTrips()
     const int pageId = service.requestPage(firstPath);
     QTRY_COMPARE(pageReady.count(), 1);
     QCOMPARE(pageReady.first().at(0).toInt(), pageId);
-    QCOMPARE(pageReady.first().at(1).toString(), firstPath);
-    QCOMPARE(pageReady.first().at(2).toString(), markdown);
+    const QVariantMap page = pageReady.first().at(1).toMap();
+    QCOMPARE(page.value(QStringLiteral("path")).toString(), firstPath);
+    QCOMPARE(page.value(QStringLiteral("markdown")).toString(), markdown);
+    QVERIFY(page.value(QStringLiteral("exists")).toBool());
+    QVERIFY(page.value(QStringLiteral("updated_ms")).toLongLong() > 0);
     QTRY_COMPARE(finished.count(), 7);
     QVERIFY(finished.last().at(1).toBool());
 
@@ -311,7 +314,10 @@ void TestKnowledgeService::requestTagsReturnsUsageAndRequestPageRoundTrips()
     const int emptyPageId = service.requestPage(emptyPagePath);
     QTRY_COMPARE(pageReady.count(), 2);
     QCOMPARE(pageReady.last().at(0).toInt(), emptyPageId);
-    QCOMPARE(pageReady.last().at(2).toString(), QString());
+    const QVariantMap emptyPage = pageReady.last().at(1).toMap();
+    QCOMPARE(emptyPage.value(QStringLiteral("markdown")).toString(), QString());
+    QVERIFY(!emptyPage.value(QStringLiteral("exists")).toBool());
+    QCOMPARE(emptyPage.value(QStringLiteral("updated_ms")).toLongLong(), 0);
     QTRY_COMPARE(finished.count(), 8);
     QVERIFY(finished.last().at(1).toBool());
 

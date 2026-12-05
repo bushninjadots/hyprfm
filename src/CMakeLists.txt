@@ -132,6 +132,7 @@ list(APPEND hyprfm_qml_module_args
         qml/components/PropertyRow.qml
         qml/components/DateField.qml
         qml/knowledge/KnowledgeFilePane.qml
+        qml/knowledge/PageEditor.qml
         qml/components/CsvTable.qml
         qml/components/Toast.qml
         qml/components/RubberBand.qml

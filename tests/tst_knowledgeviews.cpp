@@ -147,9 +147,25 @@ public:
         return write(path, QStringLiteral("setValue|%1|%2|%3").arg(path, key, shown),
                      [=] { setValueOn(path, key, value); });
     }
-    Q_INVOKABLE int savePage(const QString &path, const QString &)
+    // Pages with a version, like the store's pages.updated_ms.
+    QHash<QString, QPair<QString, qint64>> pages;
+    qint64 clock = 1000;
+    int pageRequests = 0;
+    void externalSave(const QString &path, const QString &markdown) { pages[path] = {markdown, ++clock}; }
+    Q_INVOKABLE int savePage(const QString &path, const QString &markdown)
     {
-        return write(path, QStringLiteral("savePage|%1").arg(path), [] {});
+        return write(path, QStringLiteral("savePage|%1|%2").arg(path, markdown),
+                     [=] { pages[path] = {markdown, ++clock}; });
+    }
+    Q_INVOKABLE int requestPage(const QString &path)
+    {
+        const int id = ++nextId;
+        ++pageRequests;
+        const bool exists = pages.contains(path);
+        const QVariantMap page{{"path", path}, {"markdown", exists ? pages[path].first : QString()},
+                               {"updated_ms", exists ? pages[path].second : qint64(0)}, {"exists", exists}};
+        QTimer::singleShot(0, this, [=] { emit pageReady(id, page); });
+        return id;
     }
     Q_INVOKABLE int requestKnowledge(const QStringList &paths)
     {
@@ -185,6 +201,7 @@ signals:
     void knowledgeBatchReady(int requestId, const QVariantList &rows);
     void savedViewsReady(int requestId, const QVariantList &rows);
     void definitionsReady(int requestId, const QVariantList &rows);
+    void pageReady(int requestId, const QVariantMap &page);
 
 private:
     int write(const QString &path, const QString &call, const std::function<void()> &apply)
@@ -658,7 +675,7 @@ private slots:
         const QStringList files = {
             "src/qml/knowledge/KnowledgeFilePane.qml", "src/qml/components/TagChipInput.qml",
             "src/qml/components/RatingControl.qml", "src/qml/components/PropertyRow.qml",
-            "src/qml/components/DateField.qml"};
+            "src/qml/components/DateField.qml", "src/qml/knowledge/PageEditor.qml"};
         const QRegularExpression literal(
             QStringLiteral(R"re(("#[0-9a-fA-F]{3,8}"|Qt\.(rgba|hsla|hsva|darker|lighter|tint)\s*\(|color:\s*"(?!transparent")[a-z]+"))re"));
         for (const QString &rel : files) {
@@ -724,6 +741,260 @@ private slots:
     }
 
     // ── Main.qml wiring ────────────────────────────────────────────────────
+
+private:
+    // The page editor on its own.
+    struct Page {
+        ViewHarness h;
+        KnowledgeStub stub;
+        QQuickItem *root = nullptr;
+        QString path;
+        QSignalSpy *closes = nullptr;
+
+        ~Page() { delete closes; }
+        bool load(const QString &name = QStringLiteral("report.pdf"))
+        {
+            h.files.createFiles({name});
+            path = h.files.path() + "/" + name;
+            if (!h.load(QStringLiteral("src/qml/knowledge/PageEditor.qml"), "harnessModel"))
+                return false;
+            root = h.view.rootObject();
+            if (!root)
+                return false;
+            closes = new QSignalSpy(root, SIGNAL(closeRequested()));
+            return QTest::qWaitForWindowActive(&h.view);
+        }
+        bool start(bool readOnly = false, const QString &path_ = {})
+        {
+            if (!path_.isEmpty())
+                path = path_;
+            root->setProperty("readOnly", readOnly);
+            if (readOnly)
+                root->setProperty("readOnlyReason", QStringLiteral("knowledge isn't stored for remote locations"));
+            root->setProperty("service", QVariant::fromValue(static_cast<QObject *>(&stub)));
+            root->setProperty("path", path);
+            if (!QTest::qWaitFor([&] { return root->property("loaded").toBool(); }, 2000))
+                return false;
+            root->forceActiveFocus();
+            QMetaObject::invokeMethod(root, "focusEditor");
+            return QTest::qWaitFor([&] { return editor() && editor()->hasActiveFocus(); }, 2000);
+        }
+        QQuickItem *item(const QString &name) { return ViewHarness::findItem(root, name); }
+        QQuickItem *editor() { return item(QStringLiteral("pageTextEditor")); }
+        QString text() { return root->property("text").toString(); }
+        QString status()
+        {
+            QQuickItem *s = item(QStringLiteral("pageStatus"));
+            return s ? s->property("text").toString() : QString();
+        }
+        bool shown(const QString &name)
+        {
+            QQuickItem *it = item(name);
+            return it && it->isVisible();
+        }
+        void moveToEnd() { editor()->setProperty("cursorPosition", text().size()); }
+        void type(const QString &s) { typeText(&h.view, s); }
+    };
+
+private slots:
+    void testPageRoundTripsThroughTheStore()
+    {
+        Page p;
+        QVERIFY(p.load());
+        p.stub.pages[p.path] = {QStringLiteral("# Notes\n\nfirst"), 500};
+        QVERIFY(p.start());
+        QCOMPARE(p.text(), QStringLiteral("# Notes\n\nfirst"));
+        QCOMPARE(p.root->property("baseVersion").toLongLong(), 500);
+        QVERIFY(!p.shown("pageEmptyState"));
+
+        p.moveToEnd();
+        p.type(" line");
+        QTRY_COMPARE_WITH_TIMEOUT(p.stub.callCount("savePage|"), 1, 3000);
+        QCOMPARE(p.stub.calls.last(), "savePage|" + p.path + "|# Notes\n\nfirst line");
+        QCOMPARE(p.stub.pages[p.path].first, QStringLiteral("# Notes\n\nfirst line"));
+        QTRY_VERIFY(p.status().startsWith(QStringLiteral("Saved ")));
+        QVERIFY(QRegularExpression(QStringLiteral(R"(^Saved \d\d:\d\d$)")).match(p.status()).hasMatch());
+        // The editor adopts the version it wrote, so the next save isn't a conflict.
+        QCOMPARE(p.root->property("baseVersion").toLongLong(), p.stub.pages[p.path].second);
+        QVERIFY(!p.root->property("dirty").toBool());
+
+        // The preview renders the same text as Markdown against the file's folder.
+        QQuickItem *preview = p.item(QStringLiteral("pagePreviewText"));
+        QVERIFY(preview);
+        QCOMPARE(preview->property("baseUrl").toUrl().toLocalFile(), p.h.files.path() + "/");
+    }
+
+    void testAutosaveDebounceWritesOnce()
+    {
+        Page p;
+        QVERIFY(p.load());
+        QVERIFY(p.start());
+        QVERIFY(p.shown("pageEmptyState"));
+        QVERIFY(p.item("pageEmptyState")->property("text").toString().contains(QStringLiteral("report.pdf")));
+        for (const QChar c : QStringLiteral("hello")) {
+            QTest::keyClick(&p.h.view, c.toLatin1());
+            QTest::qWait(100);
+        }
+        QVERIFY(!p.shown("pageEmptyState"));
+        QTest::qWait(250);                         // < 500 ms since the last key
+        QCOMPARE(p.stub.callCount("savePage|"), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(p.stub.callCount("savePage|"), 1, 2000);
+        QTest::qWait(900);
+        QCOMPARE(p.stub.callCount("savePage|"), 1);  // one write for the burst
+        QCOMPARE(p.stub.pages[p.path].first, QStringLiteral("hello"));
+    }
+
+    void testExternalChangeShowsTheConflictBanner()
+    {
+        Page p;
+        QVERIFY(p.load());
+        p.stub.pages[p.path] = {QStringLiteral("a\nb"), 500};
+        QVERIFY(p.start());
+        QVERIFY(!p.shown("pageConflictBanner"));
+
+        p.stub.externalSave(p.path, QStringLiteral("a\ntheirs"));   // updated_ms moves on
+        p.moveToEnd();
+        p.type("c");
+        QTRY_VERIFY_WITH_TIMEOUT(p.shown("pageConflictBanner"), 3000);
+        QCOMPARE(p.stub.callCount("savePage|"), 0);                  // nothing silently written
+        QCOMPARE(p.text(), QStringLiteral("a\nbc"));                  // nor merged
+        QVERIFY(p.status().startsWith(QStringLiteral("[!]")));
+        QTest::qWait(700);
+        QCOMPARE(p.stub.callCount("savePage|"), 0);                  // autosave stays parked
+
+        // Show diff: stored lines '-', mine '+'.
+        QMetaObject::invokeMethod(p.item("pageShowDiff"), "clicked");
+        QTRY_VERIFY(p.shown("pageDiff"));
+        const QString diff = p.item("pageDiff")->property("text").toString();
+        QVERIFY2(diff.contains(QStringLiteral("- theirs")) && diff.contains(QStringLiteral("+ bc"))
+                 && diff.contains(QStringLiteral("  a")), qPrintable(diff));
+
+        // Load theirs replaces the text and clears the banner, still without writing.
+        QMetaObject::invokeMethod(p.item("pageLoadTheirs"), "clicked");
+        QTRY_VERIFY(!p.shown("pageConflictBanner"));
+        QCOMPARE(p.text(), QStringLiteral("a\ntheirs"));
+        QCOMPARE(p.stub.callCount("savePage|"), 0);
+
+        // Another clash; Keep mine writes this editor's text over theirs.
+        p.stub.externalSave(p.path, QStringLiteral("third"));
+        p.editor()->forceActiveFocus();
+        p.moveToEnd();
+        p.type("!");
+        QTRY_VERIFY_WITH_TIMEOUT(p.shown("pageConflictBanner"), 3000);
+        QMetaObject::invokeMethod(p.item("pageKeepMine"), "clicked");
+        QTRY_COMPARE(p.stub.callCount("savePage|"), 1);
+        QCOMPARE(p.stub.pages[p.path].first, QStringLiteral("a\ntheirs!"));
+        QTRY_VERIFY(!p.shown("pageConflictBanner"));
+        QTRY_VERIFY(p.status().startsWith(QStringLiteral("Saved ")));
+    }
+
+    void testListsIndentAndScopedFormattingKeys()
+    {
+        Page p;
+        QVERIFY(p.load());
+        QVERIFY(p.start());
+        p.type("- a");
+        QTest::keyClick(&p.h.view, Qt::Key_Return);
+        QCOMPARE(p.text(), QStringLiteral("- a\n- "));
+        QTest::keyClick(&p.h.view, Qt::Key_Return);                 // empty item ends the list
+        QCOMPARE(p.text(), QStringLiteral("- a\n"));
+        p.type("1. x");
+        QTest::keyClick(&p.h.view, Qt::Key_Return);
+        QCOMPARE(p.text(), QStringLiteral("- a\n1. x\n2. "));
+        QTest::keyClick(&p.h.view, Qt::Key_Tab);
+        QCOMPARE(p.text(), QStringLiteral("- a\n1. x\n  2. "));
+        QTest::keyClick(&p.h.view, Qt::Key_Backtab, Qt::ShiftModifier);
+        QCOMPARE(p.text(), QStringLiteral("- a\n1. x\n2. "));
+        QVERIFY(p.editor()->hasActiveFocus());                       // Tab didn't move focus
+
+        QTest::keyClick(&p.h.view, Qt::Key_B, Qt::ControlModifier);
+        p.type("bold");
+        QVERIFY(p.text().endsWith(QStringLiteral("2. **bold**")));
+        QTest::keyClick(&p.h.view, Qt::Key_End);
+        QTest::keyClick(&p.h.view, Qt::Key_I, Qt::ControlModifier);
+        QVERIFY(p.text().endsWith(QStringLiteral("**bold****")));
+        QTest::keyClick(&p.h.view, Qt::Key_K, Qt::ControlModifier);
+        QVERIFY(p.text().contains(QStringLiteral("[link](url)")));
+
+        // Ctrl+Shift+M cycles Edit -> Preview -> Split -> Edit.
+        QCOMPARE(p.root->property("mode").toString(), QStringLiteral("edit"));
+        QTest::keyClick(&p.h.view, Qt::Key_M, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(p.root->property("mode").toString(), QStringLiteral("preview"));
+        QVERIFY(p.shown("pagePreview") && !p.editor()->isVisible());
+        QTest::keyClick(&p.h.view, Qt::Key_M, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(p.root->property("mode").toString(), QStringLiteral("split"));
+        QVERIFY(p.shown("pagePreview") && p.editor()->isVisible());
+        QTest::keyClick(&p.h.view, Qt::Key_M, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(p.root->property("mode").toString(), QStringLiteral("edit"));
+    }
+
+    void testLinkCompletionInsertsAName()
+    {
+        Page p;
+        QVERIFY(p.load());
+        p.root->setProperty("linkCandidates", QStringList{"report.pdf", "budget.ods", "brief.md"});
+        QVERIFY(p.start());
+        p.type("see [[bu");
+        QTRY_VERIFY(p.shown("pageLinkSuggestions"));
+        QCOMPARE(p.root->property("linkMatches").toStringList(), QStringList{"budget.ods"});
+        QTest::keyClick(&p.h.view, Qt::Key_Return);
+        QCOMPARE(p.text(), QStringLiteral("see [[budget.ods]]"));
+        QTRY_VERIFY(!p.shown("pageLinkSuggestions"));
+        QVERIFY(p.item("pagePreviewText")->property("text").toString().contains(QStringLiteral("hyprfm-file:budget.ods")));
+    }
+
+    void testEscSavesThenAsksToClose()
+    {
+        Page p;
+        QVERIFY(p.load());
+        QVERIFY(p.start());
+        QTest::keyClick(&p.h.view, Qt::Key_Escape);
+        QTRY_COMPARE(p.closes->count(), 1);                          // clean: closes at once
+
+        p.root->forceActiveFocus();
+        QMetaObject::invokeMethod(p.root, "focusEditor");
+        QTRY_VERIFY(p.editor()->hasActiveFocus());
+        p.type("draft");
+        QTest::keyClick(&p.h.view, Qt::Key_Escape);                  // dirty: save first
+        QCOMPARE(p.closes->count(), 1);
+        QTRY_COMPARE(p.closes->count(), 2);
+        QCOMPARE(p.stub.callCount("savePage|"), 1);
+        QCOMPARE(p.stub.pages[p.path].first, QStringLiteral("draft"));
+    }
+
+    void testReadOnlyPageForRemotePaths()
+    {
+        Page p;
+        QVERIFY(p.load());
+        const QString remote = QStringLiteral("sftp://host/home/me/report.pdf");
+        p.stub.pages[remote] = {QStringLiteral("stored"), 500};
+        QVERIFY(p.start(true, remote));
+        QVERIFY(p.shown("pageReadOnlyBanner"));
+        QVERIFY(p.item("pageReadOnlyBanner")->property("message").toString().contains(QStringLiteral("remote")));
+        QVERIFY(p.editor()->property("readOnly").toBool());
+        QCOMPARE(p.text(), QStringLiteral("stored"));                 // still readable
+        p.type("xyz");
+        QTest::keyClick(&p.h.view, Qt::Key_Return);
+        QTest::qWait(800);
+        QCOMPARE(p.text(), QStringLiteral("stored"));
+        QCOMPARE(p.stub.callCount("savePage|"), 0);
+        QTest::keyClick(&p.h.view, Qt::Key_Escape);
+        QTRY_COMPARE(p.closes->count(), 1);
+    }
+
+    void testUnavailableStoreMakesThePageReadOnly()
+    {
+        Page p;
+        QVERIFY(p.load());
+        p.stub.setReady(false, QStringLiteral("database is locked"));
+        p.root->setProperty("service", QVariant::fromValue(static_cast<QObject *>(&p.stub)));
+        p.root->setProperty("path", p.path);
+        QTRY_VERIFY(p.shown("pageReadOnlyBanner"));
+        QVERIFY(p.item("pageReadOnlyBanner")->property("message").toString().contains(QStringLiteral("database is locked")));
+        QVERIFY(p.editor()->property("readOnly").toBool());
+        QCOMPARE(p.stub.pageRequests, 0);
+    }
+
 private:
     struct App {
         QTemporaryDir home;
@@ -927,6 +1198,120 @@ private slots:
         QVERIFY(reason({QStringLiteral("trash:///old.txt")}).contains(QStringLiteral("trash")));
         QVERIFY(reason({QStringLiteral("sftp://host/home/me/a.txt")}).contains(QStringLiteral("remote")));
         QCOMPARE(reason({QStringLiteral(TEST_SOURCE_DIR "/README.md")}), QString());
+    }
+
+    void testCtrlShiftPOpensThePageAndEscReturnsFocus()
+    {
+        App app;
+        QVERIFY(app.load());
+        QTest::qWait(200);
+        QVERIFY(!app.item("pageEditor"));
+        QQuickItem *view = app.activeSubView();
+        QVERIFY(view);
+        view->forceActiveFocus();
+
+        QTest::keyClick(app.window, Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(app.item("pageEditor"));
+        QQuickItem *page = app.item("pageEditor");
+        QTRY_VERIFY(page->isVisible());
+        QVERIFY(app.window->property("pageEditorOpen").toBool());
+        QVERIFY(!app.window->property("pageEditorPath").toString().isEmpty());
+        QCOMPARE(page->property("path").toString(), app.window->property("pageEditorPath").toString());
+        QTRY_VERIFY(inside(app.window->activeFocusItem(), page));
+        QCOMPARE(app.window->activeFocusItem()->objectName(), QStringLiteral("pageTextEditor"));
+        // Docked at half the window when there's room, else a full overlay.
+        const bool overlay = app.window->property("pageEditorOverlay").toBool();
+        QCOMPARE(app.item("pageEditorDock")->isVisible(), !overlay);
+        if (overlay)
+            QCOMPARE(page->width(), app.window->contentItem()->width());
+        else
+            QCOMPARE(qRound(page->width()), qRound(app.window->width() * 0.5));
+
+        // Ctrl+B is the editor's while it has focus (Main binds Ctrl+Shift+B, not Ctrl+B,
+        // but the editor must win either way).
+        QTest::keyClick(app.window, Qt::Key_B, Qt::ControlModifier);
+        QTRY_COMPARE(page->property("text").toString(), QStringLiteral("****"));
+
+        QTest::keyClick(app.window, Qt::Key_Escape);
+        QTRY_VERIFY(!app.window->property("pageEditorOpen").toBool());
+        QTRY_VERIFY(!page->isVisible());
+        QTRY_VERIFY(app.activeSubView()->hasActiveFocus());
+        QTRY_COMPARE(app.knowledge.callCount("savePage|"), 1);       // Esc flushed the edit
+    }
+
+    void testInspectorOpenPageAndDockHandOff()
+    {
+        App app;
+        QVERIFY(app.load());
+        app.window->setProperty("inspectorWidth", 280);
+        QTest::keyClick(app.window, Qt::Key_I, Qt::ControlModifier);
+        QTRY_VERIFY(app.item("knowledgeFilePane"));
+        QQuickItem *pane = app.item("knowledgeFilePane");
+        const QString target = QStringLiteral(TEST_SOURCE_DIR "/README.md");
+        QVERIFY(QMetaObject::invokeMethod(pane, "openPageRequested", Q_ARG(QString, target)));
+        QTRY_VERIFY(app.item("pageEditor"));
+        QCOMPARE(app.window->property("pageEditorPath").toString(), target);
+        QCOMPARE(app.window->property("pageEditorReadOnlyReason").toString(), QString());
+        // When docked, the page takes the inspector dock's place.
+        if (!app.window->property("pageEditorOverlay").toBool())
+            QTRY_VERIFY(!app.item("inspectorDock")->isVisible());
+        QTRY_VERIFY(inside(app.window->activeFocusItem(), app.item("pageEditor")));
+        QTest::keyClick(app.window, Qt::Key_Escape);
+        QTRY_VERIFY(!app.window->property("pageEditorOpen").toBool());
+        QVERIFY(app.window->property("inspectorOpen").toBool());
+        QTRY_VERIFY(app.item("inspectorDock")->isVisible());          // and gets it back
+    }
+
+    void testRemotePageOpensReadOnly()
+    {
+        App app;
+        QVERIFY(app.load());
+        QVERIFY(QMetaObject::invokeMethod(app.window, "openPageEditor",
+                                          Q_ARG(QVariant, QStringLiteral("sftp://host/home/me/a.txt"))));
+        QTRY_VERIFY(app.item("pageEditor"));
+        QVERIFY(app.window->property("pageEditorReadOnlyReason").toString().contains(QStringLiteral("remote")));
+        QQuickItem *editor = app.item("pageTextEditor");
+        QVERIFY(editor && editor->property("readOnly").toBool());
+        QTRY_VERIFY(app.item("pageReadOnlyBanner")->isVisible());
+    }
+
+    void testQuickPreviewPageTabAndKeys()
+    {
+        App app;
+        QVERIFY(app.load());
+        QFile file(app.home.path() + "/note.txt");
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("hello\n");
+        file.close();
+        QVERIFY(QMetaObject::invokeMethod(app.window, "showQuickPreview", Q_ARG(QVariant, file.fileName())));
+        QQuickItem *preview = app.item("quickPreview");
+        QVERIFY(preview);
+        QTRY_VERIFY(preview->hasActiveFocus());
+
+        QTest::keyClick(app.window, Qt::Key_3);
+        QTRY_VERIFY(app.knowledge.calls.contains("setRating|" + file.fileName() + "|3"));
+
+        QTest::keyClick(app.window, Qt::Key_P);
+        QTRY_COMPARE(preview->property("tab").toString(), QStringLiteral("page"));
+        QQuickItem *pageLoader = app.item("quickPreviewPage");
+        QVERIFY(pageLoader);
+        QTRY_VERIFY(ViewHarness::findItem(pageLoader, "pageEditor"));
+        QQuickItem *page = ViewHarness::findItem(pageLoader, "pageEditor");
+        QCOMPARE(page->property("path").toString(), file.fileName());
+        QTRY_VERIFY(inside(app.window->activeFocusItem(), page));
+        typeText(app.window, QStringLiteral("p3"));                  // typed into the page, not keys
+        QCOMPARE(page->property("text").toString(), QStringLiteral("p3"));
+        QCOMPARE(app.knowledge.callCount("setRating|"), 1);
+        QTest::keyClick(app.window, Qt::Key_Escape);                 // back to the preview tab
+        QTRY_COMPARE(preview->property("tab").toString(), QStringLiteral("preview"));
+        QVERIFY(preview->property("active").toBool());
+        QTRY_COMPARE(app.knowledge.callCount("savePage|"), 1);
+
+        // I hands the file to the inspector and closes the preview.
+        QTRY_VERIFY(preview->hasActiveFocus());
+        QTest::keyClick(app.window, Qt::Key_I);
+        QTRY_VERIFY(!preview->property("active").toBool());
+        QTRY_VERIFY(app.window->property("inspectorOpen").toBool());
     }
 };
 

@@ -3510,6 +3510,60 @@ ApplicationWindow {
         }
     }
 
+    // ── Page editor (Ctrl+Shift+P; Ctrl+Shift+M inside cycles Edit/Preview/Split)
+    // Wide windows: the editor takes the inspector dock's place at half the
+    // window. Narrow: a full overlay. Esc closes and focus returns to the file.
+    // Shortcut id "page_editor" is not registered in ConfigManager yet (Task 4).
+    property bool pageEditorOpen: false
+    property bool pageEditorCreated: false
+    property string pageEditorPath: ""
+    property string pageEditorReadOnlyReason: ""
+    property var pageEditorLinkCandidates: []
+    readonly property int pageEditorWidth: Math.round(root.width * 0.5)
+    readonly property bool pageEditorOverlay: width - (sidebarVisible ? sidebarWidth : 0) - pageEditorWidth < inspectorMinViewWidth
+    readonly property bool pageEditorDocked: pageEditorOpen && !pageEditorOverlay
+    readonly property var pageEditor: pageEditorLoader.item
+
+    function pageTargetPath() {
+        var items = root.getSelectedItems(root.activePane)
+        if (items.length === 1)
+            return items[0].path
+        return root.selectedOrCurrentPropertiesPath() || ""
+    }
+
+    function openPageEditor(path) {
+        if (!path)
+            return
+        var folder = String(path).substring(0, String(path).lastIndexOf("/"))
+        root.pageEditorLinkCandidates = folder === root.panePath(root.activePane)
+            ? root.getDirectoryFiles().map(function(p) { return p.split("/").pop() })
+            : []
+        root.pageEditorReadOnlyReason = root.inspectorReadOnlyReasonFor([path])
+        root.pageEditorPath = path
+        root.pageEditorCreated = true
+        root.pageEditorOpen = true
+        Qt.callLater(function() { if (root.pageEditor) root.pageEditor.focusEditor() })
+    }
+
+    function closePageEditor() {
+        if (!root.pageEditorOpen)
+            return
+        var path = root.pageEditorPath
+        root.pageEditorOpen = false
+        root.focusPathInPane(root.activePane, path, false)
+        root.scheduleActivePaneFocus()
+    }
+
+    Shortcut {
+        sequence: config.shortcutMap["page_editor"] || "Ctrl+Shift+P"
+        onActivated: {
+            if (root.pageEditorOpen && root.pageEditor && root.pageEditor.activeFocus)
+                root.pageEditor.requestClose()
+            else
+                root.openPageEditor(root.pageTargetPath())
+        }
+    }
+
     Shortcut {
         sequence: config.shortcutMap["new_tab"]
         onActivated: tabModel.addTab()
@@ -4646,8 +4700,35 @@ ApplicationWindow {
             id: inspectorDock
             objectName: "inspectorDock"
             Layout.fillHeight: true
-            Layout.preferredWidth: root.inspectorOpen && !root.inspectorOverlay ? root.inspectorWidth : 0
+            Layout.preferredWidth: root.inspectorOpen && !root.inspectorOverlay && !root.pageEditorDocked ? root.inspectorWidth : 0
             visible: Layout.preferredWidth > 0
+        }
+
+        // Page editor dock: replaces the inspector dock while a page is open.
+        Item {
+            id: pageEditorDock
+            objectName: "pageEditorDock"
+            Layout.fillHeight: true
+            Layout.preferredWidth: root.pageEditorDocked ? root.pageEditorWidth : 0
+            visible: Layout.preferredWidth > 0
+        }
+    }
+
+    Loader {
+        id: pageEditorLoader
+        active: root.pageEditorCreated
+        visible: root.pageEditorOpen
+        parent: root.pageEditorOverlay ? root.contentItem : pageEditorDock
+        anchors.fill: parent
+        z: root.pageEditorOverlay ? 70 : 0
+        sourceComponent: Knowledge.PageEditor {
+            service: typeof knowledge !== "undefined" ? knowledge : null
+            path: root.pageEditorPath
+            readOnly: root.pageEditorReadOnlyReason !== ""
+            readOnlyReason: root.pageEditorReadOnlyReason
+            linkCandidates: root.pageEditorLinkCandidates
+            onCloseRequested: root.closePageEditor()
+            onFileLinkActivated: (path) => root.focusPathInPane(root.activePane, path, true)
         }
     }
 
@@ -4673,6 +4754,7 @@ ApplicationWindow {
                     root.inspectorOpen = false
                 root.scheduleActivePaneFocus()
             }
+            onOpenPageRequested: (path) => root.openPageEditor(path)
             onWidthDragged: (delta) => root.inspectorWidth = Math.max(Math.round(240 * Theme.uiScale),
                 Math.min(Math.round(root.width * 0.5), root.inspectorWidth - delta))
         }
@@ -4709,6 +4791,11 @@ ApplicationWindow {
             QuickPreview {
                 id: quickPreviewItem
                 objectName: "quickPreview"
+                onInspectorRequested: (path) => {
+                    quickPreviewItem.active = false
+                    root.focusPathInPane(root.activePane, path, true)
+                    root.setInspectorOpen(true)
+                }
                 onOpenRequested: (path, isDirectory) => {
                     if (isDirectory) {
                         root.navigateActivePaneTo(path)

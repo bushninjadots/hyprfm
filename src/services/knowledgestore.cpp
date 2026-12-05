@@ -1256,6 +1256,27 @@ QString KnowledgeStore::pageForFile(const QString &fileId, QString *error) const
     return query.value(0).toString();
 }
 
+QVariantMap KnowledgeStore::pageRecordForFile(const QString &fileId, QString *error) const
+{
+    setError(error, QString());
+    QVariantMap record{{QStringLiteral("markdown"), QString()},
+                       {QStringLiteral("updated_ms"), qint64(0)},
+                       {QStringLiteral("exists"), false}};
+    if (!ready(error))
+        return record;
+    QSqlQuery query(m_db);
+    if (!run(query, QStringLiteral("SELECT body_markdown, updated_ms FROM pages WHERE file_id = ?"),
+             {fileId}, error)) {
+        return record;
+    }
+    if (query.next()) {
+        record[QStringLiteral("markdown")] = query.value(0).toString();
+        record[QStringLiteral("updated_ms")] = query.value(1).toLongLong();
+        record[QStringLiteral("exists")] = true;
+    }
+    return record;
+}
+
 bool KnowledgeStore::saveView(const QVariantMap &view, QString *error)
 {
     setError(error, QString());
