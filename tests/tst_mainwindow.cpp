@@ -1939,8 +1939,8 @@ private slots:
         // A view clamps what it accepts and the mirror writes the clamped
         // value back, so session.json never keeps something unusable.
         app.sessionState->setGridColumns(99);
-        QTRY_COMPARE(grid->property("columnCount").toInt(), 12);
-        QTRY_COMPARE(app.sessionState->gridColumns(), 12);
+        QTRY_COMPARE(grid->property("columnCount").toInt(), 20);
+        QTRY_COMPARE(app.sessionState->gridColumns(), 20);
     }
 
     // Resizing the window changes how many grid columns fit, not the icon

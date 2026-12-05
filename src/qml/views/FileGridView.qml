@@ -56,8 +56,10 @@ GridView {
     // and the icons stretch to fill the width.
     property int columnCount: 7
     readonly property int minColumns: 2
-    readonly property int maxColumns: 12
-    readonly property int minCellWidth: 140
+    // 20 columns keeps the smallest zoom useful instead of stopping at 88 px
+    // icons on a 1080p window; the label still fits two lines at this size.
+    readonly property int maxColumns: 20
+    readonly property int minCellWidth: 96
     readonly property int targetCellSize: config.gridFixedColumns
         ? Math.floor(width / effectiveColumnCount)
         : Math.max(1, Math.min(width, Math.round(1600 / columnCount)))

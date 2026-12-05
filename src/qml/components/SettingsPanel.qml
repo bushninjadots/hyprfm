@@ -1162,12 +1162,12 @@ Window {
             // hence `gridSpan - columns` in both directions.
             Q.Slider {
                 objectName: "iconSizeGrid"
-                readonly property int gridSpan: 14   // minColumns 2 + maxColumns 12
+                readonly property int gridSpan: 22   // minColumns 2 + maxColumns 20
 
                 Layout.fillWidth: true
                 label: "Grid view"
                 from: 2
-                to: 12
+                to: 20
                 stepSize: 1
                 value: gridSpan - (sessionState.gridColumns > 0 ? sessionState.gridColumns : 7)
                 onMoved: (value) => sessionState.gridColumns = gridSpan - Math.round(value)
