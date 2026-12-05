@@ -23,6 +23,8 @@ private slots:
     void openFailureIsFailSoft();
     void errorsReturnOnGuiThread();
     void pathMutatorsRejectUrlSchemesWithoutCreatingRows();
+    void requestTagsReturnsUsageAndRequestPageRoundTrips();
+    void removeViewUpdatesSavedViews();
     void propertyDefinitionsRemainAvailableAfterRestart();
 };
 
@@ -241,6 +243,122 @@ void TestKnowledgeService::pathMutatorsRejectUrlSchemesWithoutCreatingRows()
     inspection.close();
     inspection = QSqlDatabase();
     QSqlDatabase::removeDatabase(connection);
+}
+
+void TestKnowledgeService::requestTagsReturnsUsageAndRequestPageRoundTrips()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    KnowledgeService service(dir.filePath(QStringLiteral("knowledge.sqlite")));
+    QTRY_VERIFY(service.ready());
+    QSignalSpy finished(&service, &KnowledgeService::operationFinished);
+    QSignalSpy tagsReady(&service, &KnowledgeService::tagsReady);
+    QSignalSpy pageReady(&service, &KnowledgeService::pageReady);
+    QVERIFY(finished.isValid());
+    QVERIFY(tagsReady.isValid());
+    QVERIFY(pageReady.isValid());
+
+    const QString firstPath = dir.filePath(QStringLiteral("one.txt"));
+    const QString secondPath = dir.filePath(QStringLiteral("two.txt"));
+    const int firstTag = service.addTag(firstPath, QStringLiteral("Research"));
+    const int secondTag = service.addTag(secondPath, QStringLiteral("research"));
+    QTRY_COMPARE(finished.count(), 2);
+    QCOMPARE(finished.at(0).at(0).toInt(), firstTag);
+    QCOMPARE(finished.at(1).at(0).toInt(), secondTag);
+    QVERIFY(finished.at(0).at(1).toBool());
+    QVERIFY(finished.at(1).at(1).toBool());
+
+    const int tagsId = service.requestTags();
+    QTRY_COMPARE(tagsReady.count(), 1);
+    QCOMPARE(tagsReady.first().at(0).toInt(), tagsId);
+    const QVariantList tags = tagsReady.first().at(1).toList();
+    QCOMPARE(tags.size(), 1);
+    const QVariantMap tag = tags.first().toMap();
+    QVERIFY(!tag.value(QStringLiteral("tag_id")).toString().isEmpty());
+    QCOMPARE(tag.value(QStringLiteral("name")).toString(), QStringLiteral("Research"));
+    QVERIFY(tag.value(QStringLiteral("color_slot")).toInt() >= 0);
+    QVERIFY(tag.value(QStringLiteral("color_slot")).toInt() <= 7);
+    QCOMPARE(tag.value(QStringLiteral("usage")).toInt(), 2);
+    QTRY_COMPARE(finished.count(), 3);
+    QVERIFY(finished.last().at(1).toBool());
+
+    const int removeTag = service.removeTag(secondPath, QStringLiteral("Research"));
+    QTRY_COMPARE(finished.count(), 4);
+    QCOMPARE(finished.last().at(0).toInt(), removeTag);
+    QVERIFY(finished.last().at(1).toBool());
+    const int refreshedTagsId = service.requestTags();
+    QTRY_COMPARE(tagsReady.count(), 2);
+    QCOMPARE(tagsReady.last().at(0).toInt(), refreshedTagsId);
+    QCOMPARE(tagsReady.last().at(1).toList().first().toMap()
+                 .value(QStringLiteral("usage")).toInt(), 1);
+    QTRY_COMPARE(finished.count(), 5);
+    QVERIFY(finished.last().at(1).toBool());
+
+    const QString markdown = QStringLiteral("# Page\n\nPersisted note");
+    const int savePageId = service.savePage(firstPath, markdown);
+    QTRY_COMPARE(finished.count(), 6);
+    QCOMPARE(finished.last().at(0).toInt(), savePageId);
+    QVERIFY(finished.last().at(1).toBool());
+    const int pageId = service.requestPage(firstPath);
+    QTRY_COMPARE(pageReady.count(), 1);
+    QCOMPARE(pageReady.first().at(0).toInt(), pageId);
+    QCOMPARE(pageReady.first().at(1).toString(), firstPath);
+    QCOMPARE(pageReady.first().at(2).toString(), markdown);
+    QTRY_COMPARE(finished.count(), 7);
+    QVERIFY(finished.last().at(1).toBool());
+
+    const QString emptyPagePath = dir.filePath(QStringLiteral("empty.txt"));
+    const int emptyPageId = service.requestPage(emptyPagePath);
+    QTRY_COMPARE(pageReady.count(), 2);
+    QCOMPARE(pageReady.last().at(0).toInt(), emptyPageId);
+    QCOMPARE(pageReady.last().at(2).toString(), QString());
+    QTRY_COMPARE(finished.count(), 8);
+    QVERIFY(finished.last().at(1).toBool());
+
+}
+
+void TestKnowledgeService::removeViewUpdatesSavedViews()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    KnowledgeService service(dir.filePath(QStringLiteral("knowledge.sqlite")));
+    QTRY_VERIFY(service.ready());
+    QSignalSpy finished(&service, &KnowledgeService::operationFinished);
+    QSignalSpy changed(&service, &KnowledgeService::savedViewsChanged);
+    QSignalSpy viewsReady(&service, &KnowledgeService::savedViewsReady);
+    QVERIFY(finished.isValid());
+    QVERIFY(changed.isValid());
+    QVERIFY(viewsReady.isValid());
+
+    const int saveId = service.saveView({{QStringLiteral("name"), QStringLiteral("Review")},
+                                         {QStringLiteral("view_type"), QStringLiteral("list")}});
+    QTRY_COMPARE(finished.count(), 1);
+    QCOMPARE(finished.first().at(0).toInt(), saveId);
+    QVERIFY(finished.first().at(1).toBool());
+    QCOMPARE(changed.count(), 1);
+
+    const int listId = service.requestSavedViews();
+    QTRY_COMPARE(viewsReady.count(), 1);
+    QCOMPARE(viewsReady.first().at(0).toInt(), listId);
+    const QVariantList views = viewsReady.first().at(1).toList();
+    QCOMPARE(views.size(), 1);
+    const QString viewId = views.first().toMap().value(QStringLiteral("view_id")).toString();
+    QVERIFY(!viewId.isEmpty());
+    QTRY_COMPARE(finished.count(), 2);
+    QVERIFY(finished.last().at(1).toBool());
+
+    const int removeId = service.removeView(viewId);
+    QTRY_COMPARE(finished.count(), 3);
+    QCOMPARE(finished.last().at(0).toInt(), removeId);
+    QVERIFY(finished.last().at(1).toBool());
+    QCOMPARE(changed.count(), 2);
+
+    const int emptyListId = service.requestSavedViews();
+    QTRY_COMPARE(viewsReady.count(), 2);
+    QCOMPARE(viewsReady.last().at(0).toInt(), emptyListId);
+    QVERIFY(viewsReady.last().at(1).toList().isEmpty());
+    QTRY_COMPARE(finished.count(), 4);
+    QVERIFY(finished.last().at(1).toBool());
 }
 
 void TestKnowledgeService::propertyDefinitionsRemainAvailableAfterRestart()

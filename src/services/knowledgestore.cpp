@@ -813,6 +813,34 @@ bool KnowledgeStore::setTagColor(const QString &tagId, int colorSlot, QString *e
     return true;
 }
 
+QVariantList KnowledgeStore::tags(QString *error) const
+{
+    setError(error, QString());
+    QVariantList result;
+    if (!ready(error))
+        return result;
+
+    QSqlQuery query(m_db);
+    if (!run(query,
+             QStringLiteral("SELECT t.tag_id, t.name, t.color_slot, COUNT(ft.file_id) "
+                            "FROM tags t LEFT JOIN file_tags ft ON ft.tag_id = t.tag_id "
+                            "GROUP BY t.tag_id, t.name, t.color_slot, t.name_key "
+                            "ORDER BY t.name_key"),
+             {}, error)) {
+        return result;
+    }
+
+    while (query.next()) {
+        result.append(QVariantMap{
+            {QStringLiteral("tag_id"), query.value(0).toString()},
+            {QStringLiteral("name"), query.value(1).toString()},
+            {QStringLiteral("color_slot"), query.value(2).toInt()},
+            {QStringLiteral("usage"), query.value(3).toInt()},
+        });
+    }
+    return result;
+}
+
 bool KnowledgeStore::defineProperty(const QString &key, const QString &label,
                                     const QString &type, const QVariantList &options,
                                     QString *error)

@@ -69,6 +69,7 @@ public:
                 QString *error = nullptr);
     bool removeTag(const QString &fileId, const QString &tag, QString *error = nullptr);
     bool setTagColor(const QString &tagId, int colorSlot, QString *error = nullptr);
+    QVariantList tags(QString *error = nullptr) const;
 
     // Typed custom properties. defineProperty() upserts by machine key;
     // options for enums are QVariantMaps of {value, label, slot}. Changing a

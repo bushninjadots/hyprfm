@@ -23,6 +23,9 @@ enum Operation {
     RequestKnowledge,
     RequestSavedViews,
     RequestPropertyDefinitions,
+    RequestTags,
+    RequestPage,
+    RemoveView,
 };
 
 QString defaultDatabasePath()
@@ -72,7 +75,7 @@ public slots:
         if (!m_store || !m_store->isOpen()) {
             const QString error = m_store && !m_store->lastError().isEmpty()
                 ? m_store->lastError() : QStringLiteral("knowledge database is not ready");
-            emitEmptyResult(id, operation);
+            emitEmptyResult(id, operation, p);
             emit operationFinished(id, false, error);
             return;
         }
@@ -140,6 +143,10 @@ public slots:
             ok = m_store->saveView(p.value(QStringLiteral("view")).toMap(), &error);
             if (ok) emit savedViewsChanged();
             break;
+        case RemoveView:
+            ok = m_store->removeView(p.value(QStringLiteral("viewId")).toString(), &error);
+            if (ok) emit savedViewsChanged();
+            break;
         case RelinkFile: {
             const QString oldPath = p.value(QStringLiteral("oldPath")).toString();
             const QString newPath = p.value(QStringLiteral("newPath")).toString();
@@ -161,6 +168,20 @@ public slots:
             }
             ok = error.isEmpty();
             emit knowledgeBatchReady(id, rows);
+            break;
+        }
+        case RequestPage: {
+            const QString path = p.value(QStringLiteral("path")).toString();
+            const QString fileId = m_store->fileIdForPath(path, &error);
+            const QString markdown = fileId.isEmpty() ? QString() : m_store->pageForFile(fileId, &error);
+            ok = error.isEmpty();
+            emit pageReady(id, path, markdown);
+            break;
+        }
+        case RequestTags: {
+            const QVariantList rows = m_store->tags(&error);
+            ok = error.isEmpty();
+            emit tagsReady(id, rows);
             break;
         }
         case RequestSavedViews: {
@@ -193,12 +214,17 @@ signals:
     void knowledgeBatchReady(int requestId, const QVariantList &rows);
     void savedViewsReady(int requestId, const QVariantList &rows);
     void definitionsReady(int requestId, const QVariantList &rows);
+    void tagsReady(int requestId, const QVariantList &tags);
+    void pageReady(int requestId, const QString &path, const QString &markdown);
     void operationStarted(int requestId, QThread *executingThread);
 
 private:
-    void emitEmptyResult(int id, int operation)
+    void emitEmptyResult(int id, int operation, const QVariantMap &payload)
     {
         if (operation == RequestKnowledge) emit knowledgeBatchReady(id, {});
+        else if (operation == RequestPage)
+            emit pageReady(id, payload.value(QStringLiteral("path")).toString(), {});
+        else if (operation == RequestTags) emit tagsReady(id, {});
         else if (operation == RequestSavedViews) emit savedViewsReady(id, {});
         else if (operation == RequestPropertyDefinitions) emit definitionsReady(id, {});
     }
@@ -240,6 +266,10 @@ KnowledgeService::KnowledgeService(const QString &dbPath, QObject *parent)
             this, &KnowledgeService::savedViewsReady, Qt::QueuedConnection);
     connect(m_worker, &KnowledgeServiceWorker::definitionsReady,
             this, &KnowledgeService::definitionsReady, Qt::QueuedConnection);
+    connect(m_worker, &KnowledgeServiceWorker::tagsReady,
+            this, &KnowledgeService::tagsReady, Qt::QueuedConnection);
+    connect(m_worker, &KnowledgeServiceWorker::pageReady,
+            this, &KnowledgeService::pageReady, Qt::QueuedConnection);
     connect(m_worker, &KnowledgeServiceWorker::operationStarted,
             this, &KnowledgeService::operationStarted, Qt::QueuedConnection);
     m_thread->start();
@@ -327,6 +357,11 @@ int KnowledgeService::saveView(const QVariantMap &view)
     return enqueue(SaveView, {{QStringLiteral("view"), view}});
 }
 
+int KnowledgeService::removeView(const QString &viewId)
+{
+    return enqueue(RemoveView, {{QStringLiteral("viewId"), viewId}});
+}
+
 int KnowledgeService::relinkFile(const QString &oldPath, const QString &newPath)
 {
     return enqueuePathOperation(RelinkFile,
@@ -337,6 +372,16 @@ int KnowledgeService::relinkFile(const QString &oldPath, const QString &newPath)
 int KnowledgeService::requestKnowledge(const QStringList &paths)
 {
     return enqueue(RequestKnowledge, {{QStringLiteral("paths"), paths}});
+}
+
+int KnowledgeService::requestPage(const QString &path)
+{
+    return enqueue(RequestPage, {{QStringLiteral("path"), path}});
+}
+
+int KnowledgeService::requestTags()
+{
+    return enqueue(RequestTags, {});
 }
 
 int KnowledgeService::requestSavedViews()

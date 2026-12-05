@@ -170,6 +170,7 @@ private slots:
     void missingFilesAreMarkedNotDeleted();
     void ratingRangeIsEnforced();
     void tagNamesAreCaseFoldedAndSlotsAreStable();
+    void tagsPersistAndTrackUsage();
     void explicitTagSlotsOverrideAndAreValidated();
     void exactlyOneValueIsEnforced();
     void setValueValidatesPropertyTypes();
@@ -608,6 +609,43 @@ void TestKnowledgeStore::tagNamesAreCaseFoldedAndSlotsAreStable()
                  .toList()
                  .size(),
              1);
+}
+
+void TestKnowledgeStore::tagsPersistAndTrackUsage()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    KnowledgeStore store(dir.filePath(QStringLiteral("knowledge.sqlite")));
+    QString error;
+    QVERIFY2(store.open(&error), qPrintable(error));
+
+    const QString first = store.fileIdForPath(dir.filePath(QStringLiteral("one.txt")), &error);
+    const QString second = store.fileIdForPath(dir.filePath(QStringLiteral("two.txt")), &error);
+    QVERIFY2(store.setTag(first, QStringLiteral("Alpha"), 2, &error), qPrintable(error));
+    QVERIFY2(store.setTag(first, QStringLiteral("Beta"), 3, &error), qPrintable(error));
+    QVariantList tags = store.tags(&error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(tags.size(), 2);
+    QCOMPARE(tags.first().toMap().value(QStringLiteral("name")).toString(), QStringLiteral("Alpha"));
+    QCOMPARE(tags.first().toMap().value(QStringLiteral("usage")).toInt(), 1);
+    QCOMPARE(tags.last().toMap().value(QStringLiteral("name")).toString(), QStringLiteral("Beta"));
+
+    QVERIFY2(store.setTag(second, QStringLiteral("alpha"), -1, &error), qPrintable(error));
+    tags = store.tags(&error);
+    QCOMPARE(tagByName(tags, QStringLiteral("Alpha")).value(QStringLiteral("usage")).toInt(), 2);
+    QVERIFY2(store.removeTag(first, QStringLiteral("ALPHA"), &error), qPrintable(error));
+    tags = store.tags(&error);
+    QCOMPARE(tagByName(tags, QStringLiteral("Alpha")).value(QStringLiteral("usage")).toInt(), 1);
+
+    store.close();
+    QVERIFY2(store.open(&error), qPrintable(error));
+    tags = store.tags(&error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(tagByName(tags, QStringLiteral("Alpha")).value(QStringLiteral("usage")).toInt(), 1);
+    QCOMPARE(tagByName(tags, QStringLiteral("Beta")).value(QStringLiteral("usage")).toInt(), 1);
+    QVERIFY2(store.removeTag(second, QStringLiteral("Alpha"), &error), qPrintable(error));
+    tags = store.tags(&error);
+    QCOMPARE(tagByName(tags, QStringLiteral("Alpha")).value(QStringLiteral("usage")).toInt(), 0);
 }
 
 void TestKnowledgeStore::explicitTagSlotsOverrideAndAreValidated()

@@ -37,9 +37,12 @@ public:
     Q_INVOKABLE int setValue(const QString &path, const QString &key, const QVariant &value);
     Q_INVOKABLE int savePage(const QString &path, const QString &markdown);
     Q_INVOKABLE int saveView(const QVariantMap &view);
+    Q_INVOKABLE int removeView(const QString &viewId);
     Q_INVOKABLE int relinkFile(const QString &oldPath, const QString &newPath);
 
     Q_INVOKABLE int requestKnowledge(const QStringList &paths);
+    Q_INVOKABLE int requestPage(const QString &path);
+    Q_INVOKABLE int requestTags();
     Q_INVOKABLE int requestSavedViews();
     Q_INVOKABLE int requestPropertyDefinitions();
 
@@ -54,6 +57,8 @@ signals:
     void knowledgeBatchReady(int requestId, const QVariantList &rows);
     void savedViewsReady(int requestId, const QVariantList &rows);
     void definitionsReady(int requestId, const QVariantList &rows);
+    void tagsReady(int requestId, const QVariantList &tags);
+    void pageReady(int requestId, const QString &path, const QString &markdown);
 
     // Diagnostic/test seam: the argument is the executing worker QThread.
     void operationStarted(int requestId, QThread *executingThread);
