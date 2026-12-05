@@ -11,6 +11,8 @@
 #include <QImage>
 #include <QRegularExpression>
 #include <QQmlExpression>
+#include <QQmlContext>
+#include <QQmlListReference>
 #include <QQmlComponent>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
@@ -1414,6 +1416,135 @@ private slots:
         QTest::keyClick(app.window, Qt::Key_I);
         QTRY_VERIFY(!preview->property("active").toBool());
         QTRY_VERIFY(app.window->property("inspectorOpen").toBool());
+    }
+
+    // T opens a tag popover over the preview (UX §2.8), not the inspector.
+    void testQuickPreviewTEditsTagsInAPopover()
+    {
+        App app;
+        QVERIFY(app.load());
+        QFile file(app.home.path() + "/tagme.txt");
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("hello\n");
+        file.close();
+        app.knowledge.addTagTo(file.fileName(), "draft", 1);
+        QVERIFY(QMetaObject::invokeMethod(app.window, "showQuickPreview", Q_ARG(QVariant, file.fileName())));
+        QQuickItem *preview = app.item("quickPreview");
+        QVERIFY(preview);
+        QTRY_VERIFY(preview->hasActiveFocus());
+
+        QTest::keyClick(app.window, Qt::Key_T);
+        QQuickItem *popover = app.item("quickPreviewTagPopover");
+        QVERIFY(popover);
+        QTRY_VERIFY(popover->isVisible());
+        QTRY_VERIFY(inside(app.window->activeFocusItem(), popover));
+        QVERIFY(preview->property("active").toBool());
+        QVERIFY(!app.window->property("inspectorOpen").toBool());
+        QTRY_COMPARE(preview->property("popoverTags").toList().size(), 1);   // the stored tag
+
+        typeText(app.window, QStringLiteral("urgent"));                  // letters are text, not keys
+        QCOMPARE(app.knowledge.callCount("setRating|"), 0);
+        QTest::keyClick(app.window, Qt::Key_Return);
+        QTRY_VERIFY(app.knowledge.calls.contains("addTag|" + file.fileName() + "|urgent"));
+        QTRY_COMPARE(preview->property("popoverTags").toList().size(), 2);
+        QTRY_COMPARE(preview->property("knowledgeStatus").toString(), QStringLiteral("Tagged urgent"));
+
+        // Left with an empty field must not browse to another file behind it.
+        const QString before = preview->property("filePath").toString();
+        QTest::keyClick(app.window, Qt::Key_Left);
+        QCOMPARE(preview->property("filePath").toString(), before);
+
+        // Left walked onto the last chip; Esc goes back to the field first,
+        // then a second Esc leaves the popover only and focus returns.
+        QTest::keyClick(app.window, Qt::Key_Escape);
+        QVERIFY(popover->isVisible());
+        QTest::keyClick(app.window, Qt::Key_Escape);
+        QTRY_VERIFY(!popover->isVisible());
+        QVERIFY(preview->property("active").toBool());
+        QTRY_VERIFY(preview->hasActiveFocus());
+        QVERIFY(!app.window->property("inspectorOpen").toBool());
+    }
+
+    void testQuickPreviewTIsGatedForRemotePaths()
+    {
+        App app;
+        QVERIFY(app.load());
+        QVERIFY(QMetaObject::invokeMethod(app.window, "showQuickPreview",
+                                          Q_ARG(QVariant, QStringLiteral("sftp://host/remote.txt"))));
+        QQuickItem *preview = app.item("quickPreview");
+        QVERIFY(preview);
+        QTRY_VERIFY(preview->hasActiveFocus());
+        QTest::keyClick(app.window, Qt::Key_T);
+        QTRY_VERIFY(preview->property("knowledgeStatus").toString().startsWith("[!] Read-only"));
+        QVERIFY(!app.item("quickPreviewTagPopover")->isVisible());
+        QCOMPARE(app.knowledge.knowledgeRequests, 0);
+    }
+
+    void testShortcutsDialogListsTheKnowledgeGroup()
+    {
+        App app;
+        QVERIFY(app.load());
+        QVERIFY(QMetaObject::invokeMethod(app.window, "openKeyboardShortcutsDialog"));
+        QTRY_VERIFY(app.item("keyboardShortcutsDialog"));
+        QObject *dialog = app.item("keyboardShortcutsDialog");
+        const QVariantList entries = dialog->property("shortcutEntries").toList();
+
+        QHash<QString, QVariantMap> byAction, byLabel;
+        for (const QVariant &v : entries) {
+            const QVariantMap e = v.toMap();
+            byLabel.insert(e.value("label").toString(), e);
+            if (!e.value("fixed").toBool())
+                byAction.insert(e.value("action").toString(), e);
+        }
+        for (const char *action : {"toggle_inspector", "inspector_dock", "page_editor", "save_view",
+                                   "knowledge_board", "knowledge_calendar", "knowledge_gallery"}) {
+            QVERIFY2(byAction.contains(action), action);
+            QCOMPARE(byAction.value(action).value("group").toString(), QStringLiteral("Knowledge"));
+        }
+        QCOMPARE(byAction.value("knowledge_board").value("sequence").toString(), QStringLiteral("Ctrl+4"));
+        QVERIFY(byLabel.value("Quick Preview: Edit Tags").value("fixed").toBool());
+        QCOMPARE(byLabel.value("Quick Preview: Edit Tags").value("group").toString(), QStringLiteral("Knowledge"));
+        QVERIFY(byLabel.value("Add Property").value("sequence").toString().isEmpty());
+        QCOMPARE(byLabel.value(QString::fromUtf8("Go to Tab 1–8 / Last Tab")).value("group").toString(),
+                 QStringLiteral("Tabs"));
+        QVERIFY(dialog->property("conflictLabels").toMap().isEmpty());
+
+        // Fixed rows never enter the drafts that saveShortcuts() writes.
+        const QVariantMap drafts = dialog->property("draftShortcuts").toMap();
+        QVERIFY(drafts.contains("save_view"));
+        QVERIFY(!drafts.contains(QString()));
+        QCOMPARE(drafts.size(), byAction.size());
+    }
+
+    void testReducedMotionDropsInspectorTravel()
+    {
+        App app;
+        QVERIFY(app.load());
+        auto *config = qobject_cast<ConfigManager *>(
+            app.engine.rootContext()->contextProperty("config").value<QObject *>());
+        QVERIFY(config);
+        QQmlExpression reduced(qmlContext(app.window), app.window, QStringLiteral("Theme.reducedMotion"));
+        QQmlExpression capped(qmlContext(app.window), app.window, QStringLiteral("Theme.motionMs(300)"));
+        QCOMPARE(reduced.evaluate().toBool(), false);
+        QCOMPARE(capped.evaluate().toInt(), 300);
+
+        auto closedOffset = [&]() -> qreal {
+            app.window->setProperty("inspectorWidth", 280);
+            QTest::keyClick(app.window, Qt::Key_I, Qt::ControlModifier);
+            [&] { QTRY_VERIFY(app.item("knowledgeFilePane")); }();
+            QQuickItem *pane = app.item("knowledgeFilePane");
+            [&] { QTRY_COMPARE(pane->opacity(), 1.0); }();
+            QTest::keyClick(app.window, Qt::Key_I, Qt::ControlModifier);
+            [&] { QTRY_COMPARE(pane->opacity(), 0.0); }();
+            QQmlListReference transforms(pane, "transform");
+            return transforms.count() ? transforms.at(0)->property("x").toReal() : -1;
+        };
+        QVERIFY(qAbs(closedOffset()) == 24);                   // normal: slides out
+
+        config->saveSettings({{"reduceMotion", true}});
+        QTRY_COMPARE(reduced.evaluate().toBool(), true);
+        QCOMPARE(capped.evaluate().toInt(), 150);
+        QCOMPARE(closedOffset(), 0.0);                        // reduced: fade only
     }
 };
 

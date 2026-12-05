@@ -7,6 +7,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QSet>
 #include <QKeySequence>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -120,7 +121,53 @@ const ShortcutSpec kShortcutSpecs[] = {
     {"keyboard_shortcuts", "Open Keyboard Shortcuts"},
     {"toggle_inspector", "Toggle Inspector"},
     {"inspector_dock", "Toggle Inspector Dock"},
+    {"page_editor", "Open Page"},
+    {"save_view", "Save View"},
+    {"knowledge_board", "Board View"},
+    {"knowledge_calendar", "Calendar View"},
+    {"knowledge_gallery", "Gallery View"},
 };
+
+// Rebindable actions listed under "Knowledge" in the shortcuts dialog.
+bool isKnowledgeAction(const QString &action)
+{
+    static const QSet<QString> actions{
+        QStringLiteral("toggle_inspector"), QStringLiteral("inspector_dock"),
+        QStringLiteral("page_editor"), QStringLiteral("save_view"),
+        QStringLiteral("knowledge_board"), QStringLiteral("knowledge_calendar"),
+        QStringLiteral("knowledge_gallery")};
+    return actions.contains(action);
+}
+
+// Keys that are documented but not rebindable. `global` ones are real
+// window-wide sequences and take part in conflict detection; the others are
+// scoped to one surface (Quick Preview, the page editor).
+struct FixedShortcut {
+    const char *label;
+    const char *sequence;
+    const char *group;
+    const char *scope;
+    bool global;
+};
+
+const FixedShortcut kFixedShortcuts[] = {
+    {"Cycle Page Mode (Edit / Preview / Split)", "Ctrl+Shift+M", "Knowledge", "Page editor", false},
+    {"Add Property", "", "Knowledge", "Inspector button only", false},
+    {"Quick Preview: Set Rating", "0 – 5", "Knowledge", "Quick Preview", false},
+    {"Quick Preview: Edit Tags", "T", "Knowledge", "Quick Preview", false},
+    {"Quick Preview: Page Tab", "P", "Knowledge", "Quick Preview", false},
+    {"Quick Preview: Open in Inspector", "I", "Knowledge", "Quick Preview", false},
+    {"Go to Tab 1–8 / Last Tab", "Alt+1 … Alt+9", "Tabs", "Window", false},
+};
+
+// The real sequences behind the global fixed rows above (Alt+1..9 tab jumps).
+QStringList fixedGlobalSequences()
+{
+    QStringList out;
+    for (int i = 1; i <= 9; ++i)
+        out << QStringLiteral("Alt+%1").arg(i);
+    return out;
+}
 
 QStringList iconSearchDirs()
 {
@@ -215,6 +262,11 @@ QMap<QString, QString> ConfigManager::s_defaultShortcuts = {
     {"keyboard_shortcuts", "Ctrl+?"},
     {"toggle_inspector", "Ctrl+I"},
     {"inspector_dock", "Ctrl+Shift+I"},
+    {"page_editor", "Ctrl+Shift+P"},
+    {"save_view", "Ctrl+Shift+S"},
+    {"knowledge_board", "Ctrl+4"},
+    {"knowledge_calendar", "Ctrl+5"},
+    {"knowledge_gallery", "Ctrl+6"},
 };
 
 ConfigManager::ConfigManager(const QString &configPath, QObject *parent, const QStringList &themesDirs,
@@ -380,6 +432,7 @@ void ConfigManager::setDefaults()
     m_transparencyEnabled = true;
     m_transparencyLevel = 1.0;
     m_animationsEnabled = true;
+    m_reduceMotion = false;
     m_animDurationFast = 100;
     m_animDuration = 200;
     m_animDurationSlow = 350;
@@ -572,6 +625,8 @@ void ConfigManager::loadConfig()
             m_transparencyLevel = qBound(0.0, *v, 1.0);
         if (auto v = config["appearance"]["animations_enabled"].value<bool>())
             m_animationsEnabled = *v;
+        if (auto v = config["appearance"]["reduce_motion"].value<bool>())
+            m_reduceMotion = *v;
         if (auto v = config["appearance"]["anim_duration_fast"].value<int64_t>())
             m_animDurationFast = qBound(0, static_cast<int>(*v), 1000);
         if (auto v = config["appearance"]["anim_duration"].value<int64_t>())
@@ -852,6 +907,9 @@ transparency_level = 1.0
 # Linear | InCubic | OutCubic | InOutCubic | OutBack | InOutQuad | OutQuad
 # | OutExpo | InOutExpo | Bezier
 animations_enabled = true
+# Keep fades but drop travel and scaling (inspector, page, tag chips, Quick
+# Preview). animations_enabled = false still makes everything instant.
+reduce_motion = false
 anim_duration_fast = 100
 anim_duration = 200
 anim_duration_slow = 350
@@ -964,6 +1022,17 @@ current_fraction = 0.5
 # settings          = "Ctrl+,"
 # edit_config       = "Ctrl+Shift+,"
 # keyboard_shortcuts = "Ctrl+?"
+# Knowledge layer
+# toggle_inspector  = "Ctrl+I"
+# inspector_dock    = "Ctrl+Shift+I"
+# page_editor       = "Ctrl+Shift+P"
+# save_view         = "Ctrl+Shift+S"
+# knowledge_board   = "Ctrl+4"
+# knowledge_calendar = "Ctrl+5"
+# knowledge_gallery = "Ctrl+6"
+# Fixed keys (not rebindable): Ctrl+Shift+M cycles the page editor mode;
+# in Quick Preview 0-5 rate, T edits tags, P shows the page, I opens the
+# inspector; Alt+1..9 jump to tabs. "Add property" has no key in v1.
 )");
 }
 
@@ -1122,6 +1191,7 @@ QString ConfigManager::configPath() const { return m_configPath; }
 bool ConfigManager::transparencyEnabled() const { return m_transparencyEnabled; }
 double ConfigManager::transparencyLevel() const { return m_transparencyLevel; }
 bool ConfigManager::animationsEnabled() const { return m_animationsEnabled; }
+bool ConfigManager::reduceMotion() const { return m_reduceMotion; }
 int ConfigManager::animDurationFast() const { return m_animDurationFast; }
 int ConfigManager::animDuration() const { return m_animDuration; }
 int ConfigManager::animDurationSlow() const { return m_animDurationSlow; }
@@ -1161,10 +1231,52 @@ QVariantList ConfigManager::shortcutDefinitions() const
         definition.insert("label", QString::fromUtf8(spec.label));
         definition.insert("defaultSequence", s_defaultShortcuts.value(action));
         definition.insert("sequence", m_shortcuts.value(action, s_defaultShortcuts.value(action)));
+        definition.insert("group", isKnowledgeAction(action) ? QStringLiteral("Knowledge")
+                                                              : QStringLiteral("General"));
+        definition.insert("fixed", false);
         definitions.append(definition);
     }
 
     return definitions;
+}
+
+QVariantList ConfigManager::fixedShortcutDefinitions() const
+{
+    QVariantList out;
+    for (const auto &spec : kFixedShortcuts) {
+        out.append(QVariantMap{{"action", QString()},
+                               {"label", QString::fromUtf8(spec.label)},
+                               {"sequence", QString::fromUtf8(spec.sequence)},
+                               {"defaultSequence", QString::fromUtf8(spec.sequence)},
+                               {"group", QString::fromUtf8(spec.group)},
+                               {"scope", QString::fromUtf8(spec.scope)},
+                               {"fixed", true}});
+    }
+    return out;
+}
+
+// Rebindable actions that share a sequence with another action or with a
+// fixed window-wide key (Alt+1..9). Qt drops an ambiguous Shortcut, so each
+// line names both sides: "Label A / Label B: Seq".
+QStringList ConfigManager::shortcutConflicts() const
+{
+    QHash<QString, QString> seen;   // portable sequence -> label
+    for (const QString &seq : fixedGlobalSequences())
+        seen.insert(seq, QStringLiteral("Go to Tab"));
+    QStringList out;
+    for (const auto &spec : kShortcutSpecs) {
+        const QString action = QString::fromUtf8(spec.action);
+        const QKeySequence seq(m_shortcuts.value(action, s_defaultShortcuts.value(action)));
+        if (seq.isEmpty())
+            continue;
+        const QString key = seq.toString(QKeySequence::PortableText);
+        const QString label = QString::fromUtf8(spec.label);
+        if (seen.contains(key))
+            out << QStringLiteral("%1 / %2: %3").arg(seen.value(key), label, key);
+        else
+            seen.insert(key, label);
+    }
+    return out;
 }
 
 QVariantList ConfigManager::customContextActions() const { return m_customContextActions; }
@@ -1461,6 +1573,7 @@ void ConfigManager::saveSettings(const QVariantMap &settings)
         || settings.contains("transparencyEnabled")
         || settings.contains("transparencyLevel")
         || settings.contains("animationsEnabled")
+        || settings.contains("reduceMotion")
         || settings.contains("animDurationFast")
         || settings.contains("animDuration")
         || settings.contains("animDurationSlow")
@@ -1504,6 +1617,10 @@ void ConfigManager::saveSettings(const QVariantMap &settings)
         appearance.insert_or_assign("transparency_enabled", m_transparencyEnabled);
         appearance.insert_or_assign("transparency_level", m_transparencyLevel);
         appearance.insert_or_assign("animations_enabled", m_animationsEnabled);
+        if (settings.contains("reduceMotion")) {
+            m_reduceMotion = settings.value("reduceMotion").toBool();
+            appearance.insert_or_assign("reduce_motion", m_reduceMotion);
+        }
 
         if (settings.contains("animDurationFast"))
             m_animDurationFast = qBound(0, settings.value("animDurationFast").toInt(), 1000);

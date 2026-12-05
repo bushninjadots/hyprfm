@@ -76,6 +76,16 @@ QtObject {
     readonly property int animDurationFast: animationsEnabled ? config.animDurationFast : 0
     readonly property int animDuration: animationsEnabled ? config.animDuration : 0
     readonly property int animDurationSlow: animationsEnabled ? config.animDurationSlow : 0
+    // Tiered reduced motion (UX §3.4): reduce_motion keeps fades but drops
+    // travel and scaling; animations_enabled = false (everything instant)
+    // implies it. No config (some test harnesses) means full motion.
+    readonly property bool reducedMotion: (typeof config !== "undefined" && config)
+        ? (config.reduceMotion === true || config.animationsEnabled === false) : false
+    // A duration for motion that survives reduced motion as a fade: capped at
+    // 150 ms there, unchanged otherwise (0 stays 0 when animations are off).
+    function motionMs(normalMs) {
+        return reducedMotion ? Math.min(normalMs, 150) : normalMs
+    }
     function _curveToEasing(name) {
         switch (name) {
         case "Linear":       return Easing.Linear

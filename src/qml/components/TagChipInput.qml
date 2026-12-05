@@ -151,8 +151,8 @@ FocusScope {
                         event.accepted = true
                     }
 
-                    // Tier 2 motion: scale + fade on arrival, fade only when
-                    // animations are off (durations are then 0 anyway).
+                    // Tier 2 motion: scale + fade on arrival; a 100 ms fade only
+                    // under reduced motion (durations are 0 when animations are off).
                     transform: Scale {
                         id: chipScale
                         origin.x: chip.width / 2
@@ -160,8 +160,8 @@ FocusScope {
                     }
                     ParallelAnimation {
                         id: arrive
-                        NumberAnimation { target: chip; property: "opacity"; from: 0; to: 1; duration: Theme.animDurationFast }
-                        NumberAnimation { target: chipScale; properties: "xScale,yScale"; from: Theme.animationsEnabled ? 0.92 : 1; to: 1; duration: Theme.animDurationFast; easing.type: Theme.animEasingEnter }
+                        NumberAnimation { target: chip; property: "opacity"; from: 0; to: 1; duration: Theme.reducedMotion ? Math.min(Theme.animDurationFast, 100) : Theme.animDurationFast }
+                        NumberAnimation { target: chipScale; properties: "xScale,yScale"; from: Theme.reducedMotion ? 1 : 0.92; to: 1; duration: Theme.animDurationFast; easing.type: Theme.animEasingEnter }
                     }
                     Component.onCompleted: arrive.start()
 

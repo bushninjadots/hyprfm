@@ -68,14 +68,14 @@ FocusScope {
     Accessible.name: root.single ? qsTr("Inspector: %1").arg(root._baseName(root.paths[0]))
         : qsTr("Inspector: %1 items").arg(root.paths.length)
 
-    // ── Motion: translate + fade; fade only when animations are off ─────────
+    // ── Motion: translate + fade; fade only (≤150 ms) under reduced motion ──
     opacity: shown ? 1 : 0
     visible: opacity > 0
     transform: Translate {
-        x: root.shown || !Theme.animationsEnabled ? 0 : (root.handleOnLeft ? 24 : -24)
-        Behavior on x { NumberAnimation { duration: Theme.animDuration; easing.type: Theme.animEasingEnter; easing.bezierCurve: Theme.animBezierCurve } }
+        x: root.shown || Theme.reducedMotion ? 0 : (root.handleOnLeft ? 24 : -24)
+        Behavior on x { enabled: !Theme.reducedMotion; NumberAnimation { duration: Theme.animDuration; easing.type: Theme.animEasingEnter; easing.bezierCurve: Theme.animBezierCurve } }
     }
-    Behavior on opacity { NumberAnimation { duration: Theme.animDuration; easing.type: Theme.animEasingEnter; easing.bezierCurve: Theme.animBezierCurve } }
+    Behavior on opacity { NumberAnimation { duration: Theme.motionMs(Theme.animDuration); easing.type: Theme.animEasingEnter; easing.bezierCurve: Theme.animBezierCurve } }
 
     // ── Helpers ─────────────────────────────────────────────────────────────
     function _isLocal(path) { return !!path && String(path).indexOf("://") < 0 }

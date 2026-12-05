@@ -5,6 +5,7 @@
 #include <QFileInfo>
 #include <QSignalSpy>
 #include <QStandardPaths>
+#include <QKeySequence>
 #include "services/configmanager.h"
 #include "services/desktopcolorscheme.h"
 
@@ -618,6 +619,133 @@ private slots:
         QCOMPARE(mgr.shortcut("toggle_split_orientation"), QString("Ctrl+Shift+O"));
         QCOMPARE(mgr.shortcut("focus_next_pane"), QString("F6"));
         QCOMPARE(mgr.shortcut("focus_previous_pane"), QString("Shift+F6"));
+    }
+
+    void testKnowledgeShortcutsAreRegisteredAndUnique()
+    {
+        QTemporaryDir dir;
+        ConfigManager mgr(dir.path() + "/config.toml");
+
+        const QHash<QString, QString> knowledge{
+            {"toggle_inspector", "Ctrl+I"}, {"inspector_dock", "Ctrl+Shift+I"},
+            {"page_editor", "Ctrl+Shift+P"}, {"save_view", "Ctrl+Shift+S"},
+            {"knowledge_board", "Ctrl+4"}, {"knowledge_calendar", "Ctrl+5"},
+            {"knowledge_gallery", "Ctrl+6"}};
+        for (auto it = knowledge.cbegin(); it != knowledge.cend(); ++it) {
+            QCOMPARE(mgr.shortcut(it.key()), it.value());
+            QCOMPARE(mgr.shortcutMap().value(it.key()).toString(), it.value());
+        }
+        // Ctrl+1/2/3 stay the existing views.
+        QCOMPARE(mgr.shortcut("grid_view"), QString("Ctrl+1"));
+        QCOMPARE(mgr.shortcut("detailed_view"), QString("Ctrl+3"));
+
+        // Every default is unique, and none takes a fixed Alt+1..9 tab key.
+        QHash<QString, QString> seen;
+        for (int i = 1; i <= 9; ++i)
+            seen.insert(QKeySequence(QStringLiteral("Alt+%1").arg(i)).toString(QKeySequence::PortableText), "tab");
+        int knowledgeRows = 0;
+        for (const QVariant &v : mgr.shortcutDefinitions()) {
+            const QVariantMap def = v.toMap();
+            const QString action = def.value("action").toString();
+            const QString seq = QKeySequence(def.value("defaultSequence").toString())
+                                    .toString(QKeySequence::PortableText);
+            QVERIFY2(!seq.isEmpty(), qPrintable(action));
+            QVERIFY2(!seen.contains(seq), qPrintable(action + " collides with " + seen.value(seq)));
+            seen.insert(seq, action);
+            QVERIFY(def.contains("group"));
+            QCOMPARE(def.value("fixed").toBool(), false);
+            if (knowledge.contains(action)) {
+                QCOMPARE(def.value("group").toString(), QStringLiteral("Knowledge"));
+                ++knowledgeRows;
+            }
+        }
+        QCOMPARE(knowledgeRows, knowledge.size());
+        QVERIFY(mgr.shortcutConflicts().isEmpty());
+    }
+
+    void testFixedKnowledgeKeysAreListed()
+    {
+        QTemporaryDir dir;
+        ConfigManager mgr(dir.path() + "/config.toml");
+        QHash<QString, QVariantMap> byLabel;
+        for (const QVariant &v : mgr.fixedShortcutDefinitions())
+            byLabel.insert(v.toMap().value("label").toString(), v.toMap());
+        for (const auto &row : std::as_const(byLabel))
+            QVERIFY(row.value("fixed").toBool());
+
+        QCOMPARE(byLabel.value("Cycle Page Mode (Edit / Preview / Split)").value("sequence").toString(),
+                 QStringLiteral("Ctrl+Shift+M"));
+        QCOMPARE(byLabel.value("Quick Preview: Edit Tags").value("sequence").toString(), QStringLiteral("T"));
+        QCOMPARE(byLabel.value("Quick Preview: Page Tab").value("sequence").toString(), QStringLiteral("P"));
+        QCOMPARE(byLabel.value("Quick Preview: Open in Inspector").value("sequence").toString(), QStringLiteral("I"));
+        QVERIFY(byLabel.value("Quick Preview: Set Rating").value("sequence").toString().startsWith("0"));
+        // R21: Add property has no key in v1.
+        QVERIFY(byLabel.contains("Add Property"));
+        QVERIFY(byLabel.value("Add Property").value("sequence").toString().isEmpty());
+        // R27: Alt+1..9 stay tab switching, listed under Tabs.
+        const QVariantMap tabs = byLabel.value(QString::fromUtf8("Go to Tab 1–8 / Last Tab"));
+        QCOMPARE(tabs.value("group").toString(), QStringLiteral("Tabs"));
+        QVERIFY(tabs.value("sequence").toString().startsWith("Alt+1"));
+        // Page mode is not an action id, so it cannot be rebound.
+        QVERIFY(mgr.shortcut("page_mode").isEmpty());
+    }
+
+    void testShortcutConflictsAreReported()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.path() + "/config.toml";
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("[shortcuts]\nsave_view = \"Ctrl+C\"\nknowledge_board = \"Alt+3\"\n");
+        f.close();
+        ConfigManager mgr(path);
+        const QString conflicts = mgr.shortcutConflicts().join('\n');
+        QCOMPARE(mgr.shortcutConflicts().size(), 2);
+        QVERIFY2(conflicts.contains("Copy / Save View: Ctrl+C"), qPrintable(conflicts));
+        QVERIFY2(conflicts.contains("Go to Tab / Board View: Alt+3"), qPrintable(conflicts));
+    }
+
+    void testReduceMotionIsSeparateFromAnimations()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.path() + "/config.toml";
+        {
+            ConfigManager mgr(path);
+            QCOMPARE(mgr.reduceMotion(), false);
+            QCOMPARE(mgr.animationsEnabled(), true);
+        }
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write("[appearance]\nreduce_motion = true\n");
+        f.close();
+        {
+            ConfigManager mgr(path);
+            QCOMPARE(mgr.reduceMotion(), true);
+            QCOMPARE(mgr.animationsEnabled(), true);   // fades keep their durations
+            mgr.saveSettings({{"reduceMotion", false}});
+            QCOMPARE(mgr.reduceMotion(), false);
+        }
+        {
+            ConfigManager mgr(path);
+            QCOMPARE(mgr.reduceMotion(), false);       // the write round-trips
+            mgr.saveSettings({{"animationsEnabled", false}});
+            QCOMPARE(mgr.reduceMotion(), false);       // the other switch leaves it alone
+            QCOMPARE(mgr.animationsEnabled(), false);
+        }
+    }
+
+    void testSampleDocumentsKnowledgeKeys()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.path() + "/config.toml";
+        ConfigManager mgr(path);
+        QFile f(path + ".sample");
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QString text = QString::fromUtf8(f.readAll());
+        for (const char *key : {"toggle_inspector", "inspector_dock", "page_editor", "save_view",
+                                "knowledge_board", "knowledge_calendar", "knowledge_gallery",
+                                "reduce_motion = false", "Ctrl+Shift+M", "Alt+1..9"})
+            QVERIFY2(text.contains(QLatin1String(key)), key);
     }
 
     void testUnknownShortcut()

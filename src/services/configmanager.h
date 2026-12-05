@@ -58,6 +58,9 @@ class ConfigManager : public QObject
     Q_PROPERTY(bool transparencyEnabled READ transparencyEnabled NOTIFY configChanged)
     Q_PROPERTY(double transparencyLevel READ transparencyLevel NOTIFY configChanged)
     Q_PROPERTY(bool animationsEnabled READ animationsEnabled NOTIFY configChanged)
+    // Tiered reduced motion: fades stay, travel/scale go. Distinct from
+    // animationsEnabled=false, which makes every duration 0.
+    Q_PROPERTY(bool reduceMotion READ reduceMotion NOTIFY configChanged)
     Q_PROPERTY(int animDurationFast READ animDurationFast NOTIFY configChanged)
     Q_PROPERTY(int animDuration READ animDuration NOTIFY configChanged)
     Q_PROPERTY(int animDurationSlow READ animDurationSlow NOTIFY configChanged)
@@ -73,6 +76,8 @@ class ConfigManager : public QObject
     // Non-empty when config.toml failed to parse; the last good values stay in effect.
     Q_PROPERTY(QString configError READ configError NOTIFY configErrorChanged)
     Q_PROPERTY(QVariantMap shortcutMap READ shortcutMap NOTIFY configChanged)
+    Q_PROPERTY(QVariantList fixedShortcutDefinitions READ fixedShortcutDefinitions CONSTANT)
+    Q_PROPERTY(QStringList shortcutConflicts READ shortcutConflicts NOTIFY configChanged)
     Q_PROPERTY(QVariantList customContextActions READ customContextActions NOTIFY configChanged)
     Q_PROPERTY(QVariantList shortcutDefinitions READ shortcutDefinitions NOTIFY configChanged)
 
@@ -146,6 +151,7 @@ public:
     bool transparencyEnabled() const;
     double transparencyLevel() const;
     bool animationsEnabled() const;
+    bool reduceMotion() const;
     int animDurationFast() const;
     int animDuration() const;
     int animDurationSlow() const;
@@ -156,6 +162,8 @@ public:
     void setShowWindowControlsDefault(bool value);
     QString windowButtonLayout() const;
     QVariantMap shortcutMap() const;
+    QVariantList fixedShortcutDefinitions() const;
+    QStringList shortcutConflicts() const;
     QVariantList shortcutDefinitions() const;
     QVariantList customContextActions() const;
     QString configError() const { return m_configError; }
@@ -264,6 +272,7 @@ private:
     bool m_transparencyEnabled;
     double m_transparencyLevel;
     bool m_animationsEnabled;
+    bool m_reduceMotion = false;
     int m_animDurationFast;
     int m_animDuration;
     int m_animDurationSlow;

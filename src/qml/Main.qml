@@ -3513,7 +3513,6 @@ ApplicationWindow {
     // ── Page editor (Ctrl+Shift+P; Ctrl+Shift+M inside cycles Edit/Preview/Split)
     // Wide windows: the editor takes the inspector dock's place at half the
     // window. Narrow: a full overlay. Esc closes and focus returns to the file.
-    // Shortcut id "page_editor" is not registered in ConfigManager yet (Task 4).
     property bool pageEditorOpen: false
     property bool pageEditorCreated: false
     property string pageEditorPath: ""
