@@ -511,6 +511,22 @@ Item {
         wheel.accepted = true
     }
 
+    // A window-wide Shortcut is delivered before item-level Keys unless the
+    // focused item claims the key here. Claim the preview's own fast keys
+    // (0–5, T, P, I), Escape and tab traversal so a global binding recorded on
+    // one of them cannot swallow it while the preview is open. Mirrors
+    // PageEditor's ShortcutOverride for Ctrl+Shift+M.
+    Keys.onShortcutOverride: (event) => {
+        if (!root.visible)
+            return
+        if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+            return
+        if ((event.key >= Qt.Key_0 && event.key <= Qt.Key_5)
+                || event.key === Qt.Key_T || event.key === Qt.Key_P
+                || event.key === Qt.Key_I || event.key === Qt.Key_Escape
+                || event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab)
+            event.accepted = true
+    }
     Keys.onEscapePressed: (event) => {
         event.accepted = true
         closePreview()

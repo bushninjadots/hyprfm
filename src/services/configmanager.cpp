@@ -169,6 +169,23 @@ QStringList fixedGlobalSequences()
     return out;
 }
 
+// Sequences handled by an item-level Keys handler rather than a window-wide
+// Shortcut: the Quick Preview fast keys. A global binding on one of these
+// still shadows the item handler unless the focused item claims it with
+// ShortcutOverride, so the dialog has to report them as conflicts too.
+// The page editor's Ctrl+Shift+M is left out: it already claims that key in
+// ShortcutOverride, so a global binding never shadows it while editing.
+QList<QPair<QString, QString>> fixedScopedSequences()
+{
+    QList<QPair<QString, QString>> out;
+    for (int n = 0; n <= 5; ++n)
+        out.append({QStringLiteral("Quick Preview: Set Rating"), QString::number(n)});
+    out.append({QStringLiteral("Quick Preview: Edit Tags"), QStringLiteral("T")});
+    out.append({QStringLiteral("Quick Preview: Page Tab"), QStringLiteral("P")});
+    out.append({QStringLiteral("Quick Preview: Open in Inspector"), QStringLiteral("I")});
+    return out;
+}
+
 QStringList iconSearchDirs()
 {
     QStringList searchDirs;
@@ -1256,14 +1273,17 @@ QVariantList ConfigManager::fixedShortcutDefinitions() const
 }
 
 // Rebindable actions that share a sequence with another action or with a
-// fixed window-wide key (Alt+1..9). Qt drops an ambiguous Shortcut, so each
-// line names both sides: "Label A / Label B: Seq".
+// fixed key (Alt+1..9, Quick Preview 0–5/T/P/I). Qt drops an ambiguous
+// Shortcut, so each line names both sides: "Label A / Label B: Seq".
 QStringList ConfigManager::shortcutConflicts() const
 {
-    QHash<QString, QString> seen;   // portable sequence -> label
-    for (const QString &seq : fixedGlobalSequences())
-        seen.insert(seq, QStringLiteral("Go to Tab"));
+    const QVariantMap conflicts = shortcutConflictMap();
     QStringList out;
+    QHash<QString, QString> seen;   // portable sequence -> first label
+    for (const QString &seq : fixedGlobalSequences())
+        seen.insert(QKeySequence(seq).toString(QKeySequence::PortableText), QStringLiteral("Go to Tab"));
+    for (const auto &scoped : fixedScopedSequences())
+        seen.insert(QKeySequence(scoped.second).toString(QKeySequence::PortableText), scoped.first);
     for (const auto &spec : kShortcutSpecs) {
         const QString action = QString::fromUtf8(spec.action);
         const QKeySequence seq(m_shortcuts.value(action, s_defaultShortcuts.value(action)));
@@ -1271,10 +1291,63 @@ QStringList ConfigManager::shortcutConflicts() const
             continue;
         const QString key = seq.toString(QKeySequence::PortableText);
         const QString label = QString::fromUtf8(spec.label);
-        if (seen.contains(key))
-            out << QStringLiteral("%1 / %2: %3").arg(seen.value(key), label, key);
-        else
+        if (seen.contains(key)) {
+            if (conflicts.contains(action))
+                out << QStringLiteral("%1 / %2: %3").arg(seen.value(key), label, key);
+        } else {
             seen.insert(key, label);
+        }
+    }
+    return out;
+}
+
+// action -> label of the other binding on the same key. Sequences are
+// normalised with QKeySequence::PortableText, so "Shift+Ctrl+Z" and
+// "Ctrl+Shift+Z" count as one key. Both rebindable actions on the key get an
+// entry, so the dialog can warn on either row. Empty when nothing clashes.
+QVariantMap ConfigManager::shortcutConflictMap() const { return shortcutConflictsFor({}); }
+
+// Same detector against a draft map (action -> sequence) from the shortcuts
+// dialog, so a newly recorded duplicate is flagged before it is saved.
+QVariantMap ConfigManager::shortcutConflictsFor(const QVariantMap &overrides) const
+{
+    struct Owner {
+        QString action;   // empty for a fixed key
+        QString label;
+    };
+    QHash<QString, QVector<Owner>> bySequence;
+
+    const auto add = [&bySequence](const QString &action, const QString &label,
+                                   const QString &sequence) {
+        if (sequence.trimmed().isEmpty())
+            return;
+        const QKeySequence key(sequence);
+        if (key.isEmpty())
+            return;
+        bySequence[key.toString(QKeySequence::PortableText)].append({action, label});
+    };
+
+    for (const QString &seq : fixedGlobalSequences())
+        add(QString(), QStringLiteral("Go to Tab"), seq);
+    for (const auto &scoped : fixedScopedSequences())
+        add(QString(), scoped.first, scoped.second);
+    for (const auto &spec : kShortcutSpecs) {
+        const QString action = QString::fromUtf8(spec.action);
+        const QString sequence = overrides.contains(action)
+            ? overrides.value(action).toString()
+            : m_shortcuts.value(action, s_defaultShortcuts.value(action));
+        add(action, QString::fromUtf8(spec.label), sequence);
+    }
+
+    QVariantMap out;
+    for (const QVector<Owner> &owners : std::as_const(bySequence)) {
+        if (owners.size() < 2)
+            continue;
+        for (int i = 0; i < owners.size(); ++i) {
+            if (owners.at(i).action.isEmpty())
+                continue;   // fixed rows are not rebindable, so no warning slot
+            out.insert(owners.at(i).action, owners.at((i + 1) % owners.size()).label);
+        }
     }
     return out;
 }

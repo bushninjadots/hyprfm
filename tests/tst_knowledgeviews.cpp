@@ -252,6 +252,17 @@ static void typeText(QWindow *window, const QString &text)
         QTest::keyClick(window, c.toLatin1());
 }
 
+// True when any rendered Text in the tree contains `needle`.
+static bool renderedTextContains(QQuickItem *item, const QString &needle)
+{
+    if (item->property("text").toString().contains(needle))
+        return true;
+    for (QQuickItem *child : item->childItems())
+        if (renderedTextContains(child, needle))
+            return true;
+    return false;
+}
+
 static QVariantMap textDef(const QString &key, const QString &label, const QString &type,
                            const QVariantList &options = {})
 {
@@ -1514,6 +1525,59 @@ private slots:
         QVERIFY(drafts.contains("save_view"));
         QVERIFY(!drafts.contains(QString()));
         QCOMPARE(drafts.size(), byAction.size());
+    }
+
+    // A hand-edited duplicate Qt treats as the same key: "Shift+Ctrl+Z" and
+    // the default "Ctrl+Shift+Z" are both Ctrl+Shift+Z, so Undo and Redo both
+    // die. The row has to render the warning, not just compute it.
+    void testShortcutsDialogFlagsEquivalentDuplicates()
+    {
+        App app;
+        QDir().mkpath(app.home.path() + "/.config/hyprfm");
+        QFile cfg(app.home.path() + "/.config/hyprfm/config.toml");
+        QVERIFY(cfg.open(QIODevice::WriteOnly));
+        cfg.write("[shortcuts]\nundo = \"Shift+Ctrl+Z\"\n");
+        cfg.close();
+
+        QVERIFY(app.load());
+        QVERIFY(QMetaObject::invokeMethod(app.window, "openKeyboardShortcutsDialog"));
+        QTRY_VERIFY(app.item("keyboardShortcutsDialog"));
+        QObject *dialog = app.item("keyboardShortcutsDialog");
+
+        QTRY_VERIFY(dialog->property("conflictLabels").toMap().contains("undo"));
+        const QVariantMap labels = dialog->property("conflictLabels").toMap();
+        QCOMPARE(labels.value("undo").toString(), QStringLiteral("Redo"));
+        QCOMPARE(labels.value("redo").toString(), QStringLiteral("Undo"));
+        QTRY_VERIFY(renderedTextContains(app.window->contentItem(),
+                                         QStringLiteral("[!] Also bound to Redo")));
+    }
+
+    // Quick Preview's item-level keys claim the key first, so a global action
+    // recorded as T cannot swallow the tag popover.
+    void testQuickPreviewKeysBeatAConflictingGlobalShortcut()
+    {
+        App app;
+        QVERIFY(app.load());
+        auto *config = qobject_cast<ConfigManager *>(
+            app.engine.rootContext()->contextProperty("config").value<QObject *>());
+        QVERIFY(config);
+        config->saveShortcuts({{"new_file", "T"}});
+        QTRY_COMPARE(config->shortcut("new_file"), QStringLiteral("T"));
+        QTest::qWait(200);   // let the QML Shortcut rebind from shortcutMap
+
+        QFile file(app.home.path() + "/keys.txt");
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("hello\n");
+        file.close();
+        QVERIFY(QMetaObject::invokeMethod(app.window, "showQuickPreview", Q_ARG(QVariant, file.fileName())));
+        QQuickItem *preview = app.item("quickPreview");
+        QVERIFY(preview);
+        QTRY_VERIFY(preview->hasActiveFocus());
+
+        QTest::keyClick(app.window, Qt::Key_T);
+        QTRY_VERIFY(app.item("quickPreviewTagPopover"));
+        QTRY_VERIFY(app.item("quickPreviewTagPopover")->isVisible());
+        QVERIFY(!app.item("newFileDialog"));   // the global New File stayed closed
     }
 
     void testReducedMotionDropsInspectorTravel()

@@ -78,6 +78,7 @@ class ConfigManager : public QObject
     Q_PROPERTY(QVariantMap shortcutMap READ shortcutMap NOTIFY configChanged)
     Q_PROPERTY(QVariantList fixedShortcutDefinitions READ fixedShortcutDefinitions CONSTANT)
     Q_PROPERTY(QStringList shortcutConflicts READ shortcutConflicts NOTIFY configChanged)
+    Q_PROPERTY(QVariantMap shortcutConflictMap READ shortcutConflictMap NOTIFY configChanged)
     Q_PROPERTY(QVariantList customContextActions READ customContextActions NOTIFY configChanged)
     Q_PROPERTY(QVariantList shortcutDefinitions READ shortcutDefinitions NOTIFY configChanged)
 
@@ -164,6 +165,8 @@ public:
     QVariantMap shortcutMap() const;
     QVariantList fixedShortcutDefinitions() const;
     QStringList shortcutConflicts() const;
+    QVariantMap shortcutConflictMap() const;
+    Q_INVOKABLE QVariantMap shortcutConflictsFor(const QVariantMap &overrides) const;
     QVariantList shortcutDefinitions() const;
     QVariantList customContextActions() const;
     QString configError() const { return m_configError; }

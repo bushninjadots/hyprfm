@@ -79,30 +79,12 @@ Q.Dialog {
         return out
     }
 
-    // Rebindable rows that share a sequence with another row or with the
-    // fixed Alt+1..9 tab keys: action -> the other side's label. Qt drops an
-    // ambiguous Shortcut, so the row says so instead of the key going dead.
-    readonly property var conflictLabels: {
-        var owner = ({})
-        for (var n = 1; n <= 9; ++n)
-            owner["alt+" + n] = qsTr("Go to Tab")
-        var out = ({})
-        for (var i = 0; i < shortcutEntries.length; ++i) {
-            var entry = shortcutEntries[i]
-            if (entry.fixed || !entry.sequence)
-                continue
-            var key = String(entry.sequence).toLowerCase()
-            if (owner[key] !== undefined) {
-                out[entry.action] = owner[key]
-                for (var j = 0; j < i; ++j)
-                    if (shortcutEntries[j].label === owner[key] && !shortcutEntries[j].fixed)
-                        out[shortcutEntries[j].action] = entry.label
-            } else {
-                owner[key] = entry.label
-            }
-        }
-        return out
-    }
+    // Rebindable rows that share a sequence with another row or with a fixed
+    // key (Alt+1..9 tabs, Quick Preview 0–5/T/P/I): action -> the other side's
+    // label. ConfigManager normalises sequences with QKeySequence, so
+    // "Shift+Ctrl+Z" and "Ctrl+Shift+Z" are one key here. The detector runs
+    // against the draft map, so a recorded duplicate is flagged immediately.
+    readonly property var conflictLabels: config.shortcutConflictsFor(draftShortcuts)
 
     function syncShortcutDrafts() {
         syncingFromConfig = true

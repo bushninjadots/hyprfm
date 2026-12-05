@@ -705,6 +705,30 @@ private slots:
         QVERIFY2(conflicts.contains("Go to Tab / Board View: Alt+3"), qPrintable(conflicts));
     }
 
+    // The dialog reads shortcutConflictMap: normalized sequences plus the
+    // scoped fixed keys that an item-level Keys handler owns.
+    void testShortcutConflictMapTracksNormalisedAndScopedKeys()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.path() + "/config.toml";
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("[shortcuts]\nnew_file = \"T\"\nsave_view = \"Shift+Ctrl+Z\"\n");
+        f.close();
+        ConfigManager mgr(path);
+
+        const QVariantMap map = mgr.shortcutConflictMap();
+        QCOMPARE(map.value("new_file").toString(), QStringLiteral("Quick Preview: Edit Tags"));
+        QCOMPARE(map.value("save_view").toString(), QStringLiteral("Redo"));
+        QCOMPARE(map.value("redo").toString(), QStringLiteral("Save View"));
+        QVERIFY(!mgr.shortcutConflicts().isEmpty());
+
+        // The dialog passes its draft, so an unsaved recording is flagged too.
+        const QVariantMap draft = mgr.shortcutConflictsFor({{"quick_preview", "0"}});
+        QCOMPARE(draft.value("quick_preview").toString(), QStringLiteral("Quick Preview: Set Rating"));
+        QVERIFY(!mgr.shortcutConflictMap().contains("quick_preview"));
+    }
+
     void testReduceMotionIsSeparateFromAnimations()
     {
         QTemporaryDir dir;
