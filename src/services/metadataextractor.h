@@ -19,7 +19,11 @@ public:
     bool hasVideoSupport() const;
     bool hasPdfSupport() const;
 
+    // Blocking: runs exiftool/ffprobe/pdfinfo. Never call it from a QML handler.
     Q_INVOKABLE QVariantMap extract(const QString &path) const;
+    // Runs extract() on the global thread pool and emits metadataReady() on
+    // this object's thread. Returns the request id the signal carries.
+    Q_INVOKABLE int extractAsync(const QString &path);
     Q_INVOKABLE QString missingDepsHint(const QString &mimeType) const;
 
 public slots:
@@ -27,8 +31,10 @@ public slots:
 
 signals:
     void supportChanged();
+    void metadataReady(int requestId, const QString &path, const QVariantMap &metadata);
 
 private:
+    int m_nextRequestId = 0;
     QVariantMap extractImage(const QString &path) const;
     QVariantMap extractAudio(const QString &path) const;
     QVariantMap extractVideo(const QString &path) const;

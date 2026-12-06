@@ -120,8 +120,14 @@ public:
             iconName = id.left(qmark);
             QString params = id.mid(qmark + 1);
             for (const auto &param : params.split('&')) {
-                if (param.startsWith("color="))
-                    tintColor = QColor(param.mid(6));
+                if (param.startsWith("color=")) {
+                    const QString value = param.mid(6);
+                    tintColor = QColor(value);
+                    // Bare RRGGBB keeps '#' out of the image URL (where it
+                    // would start a fragment); accept both spellings.
+                    if (!tintColor.isValid() && value.size() == 6)
+                        tintColor = QColor(QLatin1Char('#') + value);
+                }
                 else if (param.startsWith("theme="))
                     requestedTheme = param.mid(6);
                 else if (param.startsWith("r="))

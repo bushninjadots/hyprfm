@@ -12,9 +12,32 @@ success = "#56949f"
 warning = "#ea9d34"
 error = "#b4637a"
 
+# knowledge layer: optional roles; omitted keys derive in Theme.qml
+# tag_fill / tag_text are optional overrides; leaving them unset lets the
+# eight [labels] slot colours tint each chip.
+rating = "#b4637a"
+focus_ring = "#b4637a"
+selection = "#f0d2cc"
+# the pale accent is 2.60:1 on base: darken it for the today ring and link text.
+calendar_today = "#a34e68"
+calendar_weekend = "#f2e9e1"
+board_column = "#f2e9e1"
+board_card = "#fffaf3"
+editor_bg = "#faf4ed"
+code_bg = "#f2e9e1"
+link = "#a34e68"
+
 [terminal]
 # ANSI colours 0-15 of the built-in terminal, from the Rose Pine Dawn scheme.
 palette = [
     "#f2e9e1", "#b4637a", "#286983", "#ea9d34", "#56949f", "#907aa9", "#d7827e", "#575279",
     "#9893a5", "#b4637a", "#286983", "#ea9d34", "#56949f", "#907aa9", "#d7827e", "#575279",
+]
+
+[labels]
+# Eight tag/status slot colours: ANSI 1-6 then bright 9-10.
+# All eight or none, like the terminal palette.
+palette = [
+    "#b4637a", "#286983", "#ea9d34", "#56949f",
+    "#907aa9", "#d7827e", "#b4637a", "#286983",
 ]

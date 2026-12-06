@@ -4,6 +4,7 @@ set(HYPRFM_SOURCES
     services/configmanager.cpp
     services/desktopcolorscheme.cpp
     services/themeloader.cpp
+    services/knowledgeservice.cpp
     services/clipboardmanager.cpp
     services/fileoperations.cpp
     services/xdgtrash.cpp
@@ -17,6 +18,8 @@ set(HYPRFM_SOURCES
     models/recentfilesmodel.cpp
     models/searchresultsmodel.cpp
     models/searchproxymodel.cpp
+    models/knowledgequerymodel.cpp
+    models/savedviewsmodel.cpp
     services/searchservice.cpp
     services/undomanager.cpp
     services/previewservice.cpp
@@ -28,6 +31,7 @@ set(HYPRFM_SOURCES
     services/gitstatusservice.cpp
     services/sessionstate.cpp
     services/metadataextractor.cpp
+    services/knowledgestore.cpp
     providers/thumbnailprovider.cpp
     providers/pdfpreviewprovider.cpp
 )
@@ -123,6 +127,18 @@ list(APPEND hyprfm_qml_module_args
         qml/components/RemoteConnectDialog.qml
         qml/components/PreviewLoader.qml
         qml/components/QuickPreview.qml
+        qml/components/TagChipInput.qml
+        qml/components/RatingControl.qml
+        qml/components/PropertyRow.qml
+        qml/components/DateField.qml
+        qml/knowledge/KnowledgeFilePane.qml
+        qml/knowledge/PageEditor.qml
+        qml/knowledge/KnowledgeBoardView.qml
+        qml/knowledge/KnowledgeCalendarView.qml
+        qml/knowledge/KnowledgeGalleryView.qml
+        qml/knowledge/KnowledgeListView.qml
+        qml/knowledge/SavedViewsBar.qml
+        qml/knowledge/KnowledgeQueryEditor.qml
         qml/components/CsvTable.qml
         qml/components/Toast.qml
         qml/components/RubberBand.qml
@@ -269,6 +285,7 @@ target_link_libraries(hyprfm PRIVATE
     Qt6::Svg
     Qt6::Network
     Qt6::Concurrent
+    Qt6::Sql
     PkgConfig::GIO
 )
 

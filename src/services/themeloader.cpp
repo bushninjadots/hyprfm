@@ -56,14 +56,27 @@ void ThemeLoader::watchThemeFile(const QString &filePath)
     m_watcher.addPath(QFileInfo(filePath).absolutePath());
 }
 
+void ThemeLoader::resetToDefaults()
+{
+    m_colors = s_defaults;
+    m_declared.clear();
+    m_terminalPalette.clear();
+    m_labelPalette.clear();
+}
+
+void ThemeLoader::finishLoad()
+{
+    ++m_revision;
+    emit themeChanged();
+}
+
 void ThemeLoader::applyThemeFile(const QString &filePath)
 {
     if (filePath.endsWith(QStringLiteral(".json"))) {
         applyPywalFile(filePath);
         return;
     }
-    m_colors = s_defaults;
-    m_terminalPalette.clear();
+    resetToDefaults();
     try {
         auto config = toml::parse_file(filePath.toStdString());
         if (auto colors = config["colors"].as_table()) {
@@ -71,8 +84,11 @@ void ThemeLoader::applyThemeFile(const QString &filePath)
                 if (auto v = val.value<std::string>()) {
                     QString colorStr = QString::fromStdString(*v);
                     QColor c(colorStr);
-                    if (c.isValid())
-                        m_colors[QString::fromStdString(std::string(key))] = c;
+                    if (c.isValid()) {
+                        const QString name = QString::fromStdString(std::string(key));
+                        m_colors[name] = c;
+                        m_declared.insert(name);
+                    }
                 }
             }
         }
@@ -90,10 +106,24 @@ void ThemeLoader::applyThemeFile(const QString &filePath)
             else
                 qWarning() << "Theme" << filePath << "has an invalid terminal palette";
         }
+        // Same all-or-none rule for the knowledge layer's eight label slots.
+        if (auto palette = config["labels"]["palette"].as_array(); palette) {
+            QVariantList colors;
+            for (const auto &entry : *palette) {
+                const QColor c(QString::fromStdString(entry.value_or(std::string())));
+                if (!c.isValid())
+                    break;
+                colors.append(c);
+            }
+            if (colors.size() == 8)
+                m_labelPalette = colors;
+            else
+                qWarning() << "Theme" << filePath << "has an invalid label palette";
+        }
     } catch (const toml::parse_error &err) {
         qWarning() << "Theme parse error:" << err.what();
     }
-    emit themeChanged();
+    finishLoad();
 }
 
 // pywal only gives a background, a foreground and sixteen terminal colours, so
@@ -102,12 +132,11 @@ void ThemeLoader::applyThemeFile(const QString &filePath)
 // than base in both, like the bundled themes.
 void ThemeLoader::applyPywalFile(const QString &filePath)
 {
-    m_colors = s_defaults;
-    m_terminalPalette.clear();
+    resetToDefaults();
     QFile file(filePath);
     if (!file.open(QIODevice::ReadOnly)) {
         qWarning() << "Theme not readable:" << filePath;
-        emit themeChanged();
+        finishLoad();
         return;
     }
     const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
@@ -117,7 +146,7 @@ void ThemeLoader::applyPywalFile(const QString &filePath)
     const QColor fg(special.value("foreground").toString());
     if (!bg.isValid() || !fg.isValid()) {
         qWarning() << "Theme parse error: no pywal background/foreground in" << filePath;
-        emit themeChanged();
+        finishLoad();
         return;
     }
     const auto mix = [&](qreal t) {
@@ -125,19 +154,23 @@ void ThemeLoader::applyPywalFile(const QString &filePath)
                                 bg.greenF() + (fg.greenF() - bg.greenF()) * t,
                                 bg.blueF() + (fg.blueF() - bg.blueF()) * t);
     };
-    m_colors["base"] = bg;
-    m_colors["mantle"] = bg.darker(108);
-    m_colors["crust"] = bg.darker(116);
-    m_colors["surface"] = mix(0.12);
-    m_colors["overlay"] = mix(0.24);
-    m_colors["muted"] = mix(0.45);
-    m_colors["subtext"] = mix(0.8);
-    m_colors["text"] = fg;
+    const auto set = [this](const char *name, const QColor &c) {
+        m_colors[QLatin1String(name)] = c;
+        m_declared.insert(QLatin1String(name));
+    };
+    set("base", bg);
+    set("mantle", bg.darker(108));
+    set("crust", bg.darker(116));
+    set("surface", mix(0.12));
+    set("overlay", mix(0.24));
+    set("muted", mix(0.45));
+    set("subtext", mix(0.8));
+    set("text", fg);
     for (const auto &[key, index] : {std::pair{"accent", "color4"}, std::pair{"success", "color2"},
                                      std::pair{"warning", "color3"}, std::pair{"error", "color1"}}) {
         const QColor c(colors.value(index).toString());
         if (c.isValid())
-            m_colors[key] = c;
+            set(key, c);
     }
     // color0..color15 are the terminal palette pywal made the theme for.
     // All 16 or none, as for TOML themes.
@@ -150,7 +183,7 @@ void ThemeLoader::applyPywalFile(const QString &filePath)
     }
     if (palette.size() == 16)
         m_terminalPalette = palette;
-    emit themeChanged();
+    finishLoad();
 }
 
 void ThemeLoader::loadTheme(const QString &nameOrPath, const QStringList &themesDirs)
@@ -174,9 +207,8 @@ void ThemeLoader::loadTheme(const QString &nameOrPath, const QStringList &themes
     }
     if (filePath.isEmpty() || !QFile::exists(filePath)) {
         qWarning() << "Theme not found:" << nameOrPath;
-        m_colors = s_defaults;
-        m_terminalPalette.clear();
-        emit themeChanged();
+        resetToDefaults();
+        finishLoad();
         return;
     }
     watchThemeFile(QFileInfo(filePath).absoluteFilePath());
@@ -186,4 +218,12 @@ void ThemeLoader::loadTheme(const QString &nameOrPath, const QStringList &themes
 QColor ThemeLoader::color(const QString &name) const
 {
     return m_colors.value(name, s_defaults.value(name, QColor("#ff00ff")));
+}
+
+bool ThemeLoader::hasColor(const QString &name) const
+{
+    // m_declared only holds keys the active theme actually provided. The
+    // built-in defaults still answer color() for the 12 base roles, but they
+    // must never make an optional role look declared.
+    return m_declared.contains(name);
 }

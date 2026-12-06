@@ -6,6 +6,7 @@ import Quill as Q
 
 Q.Dialog {
     id: root
+    objectName: "keyboardShortcutsDialog"
     anchors.fill: parent
     z: 1001
     dialogWidth: Math.min(640, width - 40)
@@ -78,15 +79,23 @@ Q.Dialog {
         return out
     }
 
+    // Rebindable rows that share a sequence with another row or with a fixed
+    // key (Alt+1..9 tabs, Quick Preview 0–5/T/P/I): action -> the other side's
+    // label. ConfigManager normalises sequences with QKeySequence, so
+    // "Shift+Ctrl+Z" and "Ctrl+Shift+Z" are one key here. The detector runs
+    // against the draft map, so a recorded duplicate is flagged immediately.
+    readonly property var conflictLabels: config.shortcutConflictsFor(draftShortcuts)
+
     function syncShortcutDrafts() {
         syncingFromConfig = true
         try {
-            shortcutEntries = config.shortcutDefinitions
+            shortcutEntries = config.shortcutDefinitions.concat(config.fixedShortcutDefinitions || [])
 
             var nextShortcuts = ({})
             for (var i = 0; i < shortcutEntries.length; ++i) {
                 var entry = shortcutEntries[i]
-                nextShortcuts[entry.action] = entry.sequence
+                if (!entry.fixed)
+                    nextShortcuts[entry.action] = entry.sequence
             }
             draftShortcuts = nextShortcuts
         } finally {
@@ -148,6 +157,8 @@ Q.Dialog {
     }
 
     function startRecording(action) {
+        if (!action)
+            return
         recordingAction = action
         keyCapture.forceActiveFocus()
     }
@@ -337,16 +348,48 @@ Q.Dialog {
                 Repeater {
                     model: root.filteredShortcuts
 
-                    delegate: Rectangle {
-                        id: shortcutRow
+                    delegate: ColumnLayout {
+                        id: rowWrap
                         required property var modelData
                         required property int index
+                        Layout.fillWidth: true
+                        spacing: 0
+
+                    // Group header ("General", "Knowledge", "Tabs") above the
+                    // first row of each group; hidden while searching.
+                    Text {
+                        Layout.fillWidth: true
+                        Layout.topMargin: rowWrap.index === 0 ? 8 : 16
+                        Layout.bottomMargin: 4
+                        Layout.leftMargin: 16
+                        visible: root.searchQuery.trim() === ""
+                            && (rowWrap.index === 0
+                                || root.filteredShortcuts[rowWrap.index - 1].group !== rowWrap.modelData.group)
+                        text: rowWrap.modelData.group || ""
+                        color: Theme.subtext
+                        font.pointSize: Theme.fontSmall
+                        font.weight: Font.DemiBold
+                        Accessible.role: Accessible.Heading
+                        Accessible.name: text
+                    }
+
+                    Rectangle {
+                        id: shortcutRow
+                        readonly property var modelData: rowWrap.modelData
+                        readonly property int index: rowWrap.index
+                        readonly property bool isFixed: modelData.fixed === true
+                        readonly property string conflictWith: root.conflictLabels[modelData.action] || ""
 
                         readonly property bool isRecording: root.recordingAction === modelData.action
                         readonly property bool isModified: modelData.sequence !== modelData.defaultSequence
 
                         Layout.fillWidth: true
-                        implicitHeight: 44
+                        implicitHeight: conflictWith !== "" || (isFixed && modelData.scope) ? 56 : 44
+                        Accessible.role: Accessible.Row
+                        Accessible.name: modelData.label + ": "
+                            + (modelData.sequence || qsTr("unbound"))
+                            + (isFixed ? qsTr(" (fixed, %1)").arg(modelData.scope) : "")
+                            + (conflictWith !== "" ? qsTr(" (conflicts with %1)").arg(conflictWith) : "")
                         color: {
                             if (isRecording)
                                 return Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.12)
@@ -378,12 +421,29 @@ Q.Dialog {
                             anchors.rightMargin: 16
                             spacing: 8
 
-                            // Action label
-                            Text {
+                            // Action label, plus the scope of a fixed key or a conflict
+                            Column {
                                 Layout.fillWidth: true
-                                text: shortcutRow.modelData.label
-                                color: Theme.text
-                                font.pointSize: Theme.fontNormal
+                                spacing: 2
+
+                                Text {
+                                    width: parent.width
+                                    text: shortcutRow.modelData.label
+                                    color: Theme.text
+                                    font.pointSize: Theme.fontNormal
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    width: parent.width
+                                    visible: text !== ""
+                                    text: shortcutRow.conflictWith !== ""
+                                        ? qsTr("[!] Also bound to %1, so neither fires").arg(shortcutRow.conflictWith)
+                                        : shortcutRow.isFixed && shortcutRow.modelData.scope
+                                        ? qsTr("%1 · not rebindable").arg(shortcutRow.modelData.scope) : ""
+                                    color: shortcutRow.conflictWith !== "" ? Theme.warning : Theme.muted
+                                    font.pointSize: Theme.fontSmall
+                                    elide: Text.ElideRight
+                                }
                             }
 
                             // Shortcut badge / recording indicator
@@ -412,7 +472,7 @@ Q.Dialog {
                                         Layout.fillWidth: true
                                         text: shortcutRow.isRecording
                                             ? "Press keys..."
-                                            : shortcutRow.modelData.sequence
+                                            : shortcutRow.modelData.sequence || qsTr("Unbound")
                                         color: shortcutRow.isRecording ? Theme.accent : Theme.text
                                         font.pointSize: Theme.fontNormal
                                         font.weight: Font.Medium
@@ -430,6 +490,7 @@ Q.Dialog {
 
                                 MouseArea {
                                     anchors.fill: parent
+                                    enabled: !shortcutRow.isFixed
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: {
                                         if (shortcutRow.isRecording)
@@ -443,7 +504,7 @@ Q.Dialog {
                             // Reset button (visible when modified)
                             HoverRect {
                                 width: 28; height: 28
-                                visible: shortcutRow.isModified && !shortcutRow.isRecording
+                                visible: shortcutRow.isModified && !shortcutRow.isRecording && !shortcutRow.isFixed
                                 opacity: visible ? 1 : 0
                                 Behavior on opacity { NumberAnimation { duration: Theme.animDuration } }
                                 onClicked: root.resetToDefault(shortcutRow.modelData.action)
@@ -458,9 +519,10 @@ Q.Dialog {
                             // Spacer when reset button is hidden
                             Item {
                                 width: 28
-                                visible: !shortcutRow.isModified || shortcutRow.isRecording
+                                visible: !shortcutRow.isModified || shortcutRow.isRecording || shortcutRow.isFixed
                             }
                         }
+                    }
                     }
                 }
             }

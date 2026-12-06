@@ -1,20 +1,64 @@
 import QtQuick
 import QtQuick.Layouts
 import HyprFM
+import Quill as Q
 
 Rectangle {
     id: root
+    objectName: "filterPanel"
     Accessible.role: Accessible.Grouping
     Accessible.name: "Search filters"
 
     property var activeTypes: []  // array of active type values
     property string activeDateFilter: ""
     property string activeSizeFilter: ""
+    property var knowledgeService: typeof knowledge !== "undefined" ? knowledge : null
+    property var propertyDefinitions: []
+    property int definitionsRequestId: 0
+    property string propertyKey: ""
+    property string propertyOperator: "contains"
+    property string propertyValue: ""
+    property string propertyFilterError: ""
 
     signal typeFilterChanged(string filter)
     signal dateFilterChanged(string filter)
     signal sizeFilterChanged(string filter)
     signal clearAllFilters()
+    signal propertyFilterChanged(var clause)
+
+    function requestDefinitions() {
+        if (knowledgeService && knowledgeService.ready && knowledgeService.requestPropertyDefinitions)
+            definitionsRequestId = knowledgeService.requestPropertyDefinitions()
+    }
+
+    function propertyDefinition(key) {
+        return root.propertyDefinitions.find(function(definition) { return definition.key === key }) || null
+    }
+
+    function propertyOperators() {
+        const type = (propertyDefinition(root.propertyKey) || {}).value_type || "text"
+        if (type === "date") return ["eq", "ne", "before", "after", "within_days", "is_empty", "is_set"]
+        if (type === "number") return ["eq", "ne", "gt", "gte", "lt", "lte", "is_empty", "is_set"]
+        if (type === "boolean" || type === "enum") return ["eq", "ne", "is_empty", "is_set"]
+        return ["contains", "eq", "ne", "starts_with", "is_empty", "is_set"]
+    }
+
+    function defaultPropertyOperator(type) {
+        if (type === "date") return "before"
+        if (type === "number") return "gte"
+        if (type === "boolean" || type === "enum") return "eq"
+        return "contains"
+    }
+
+    Connections {
+        target: root.knowledgeService
+        function onDefinitionsReady(requestId, definitions) {
+            if (requestId === root.definitionsRequestId)
+                root.propertyDefinitions = definitions
+        }
+        function onDatabaseReadyChanged() { root.requestDefinitions() }
+    }
+    Component.onCompleted: requestDefinitions()
 
     function applyState(typeFilter, dateFilter, sizeFilter) {
         activeTypes = typeFilter ? typeFilter.split(",").filter(function(v) { return v !== "" }) : []
@@ -265,5 +309,111 @@ Rectangle {
                 }
             }
         }
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 6
+            Text {
+                text: qsTr("Property")
+                color: Theme.muted
+                font.pointSize: Theme.fontSmall
+                font.weight: Font.Medium
+            }
+            Q.Dropdown {
+                objectName: "filterPropertyKey"
+                Layout.preferredWidth: 150
+                model: root.propertyDefinitions.map(function(definition) {
+                    return definition.label || definition.key
+                })
+                // Dropdown only reports selections; the owner keeps this in
+                // sync so reopening starts on the chosen property.
+                currentIndex: Math.max(0, root.propertyDefinitions.findIndex(function(definition) {
+                    return definition.key === root.propertyKey
+                }))
+                onSelected: (index) => {
+                    const definition = root.propertyDefinitions[index]
+                    root.propertyKey = definition.key
+                    root.propertyOperator = root.defaultPropertyOperator(definition.value_type)
+                    root.propertyFilterError = ""
+                }
+            }
+            Q.Dropdown {
+                objectName: "filterPropertyOperator"
+                Layout.preferredWidth: 125
+                model: root.propertyOperators()
+                currentIndex: Math.max(0, model.indexOf(root.propertyOperator))
+                onSelected: (index, value) => root.propertyOperator = value
+            }
+            Q.TextField {
+                objectName: "filterPropertyValue"
+                Layout.fillWidth: true
+                visible: root.propertyOperator !== "is_empty" && root.propertyOperator !== "is_set"
+                text: root.propertyValue
+                placeholder: qsTr("Value")
+                Accessible.name: qsTr("Property filter value")
+                onTextEdited: (value) => {
+                    root.propertyValue = value
+                    root.propertyFilterError = ""
+                }
+                onSubmitted: root.applyPropertyFilter()
+            }
+            Q.Button {
+                objectName: "applyPropertyFilter"
+                text: qsTr("Apply")
+                variant: "primary"
+                enabled: root.propertyKey !== ""
+                    && (root.propertyOperator === "is_empty" || root.propertyOperator === "is_set"
+                        || root.propertyValue.trim() !== "")
+                onClicked: root.applyPropertyFilter()
+            }
+            Q.Button {
+                objectName: "saveAsViewFromFilters"
+                text: qsTr("Save as view")
+                variant: "secondary"
+                visible: root.propertyKey !== "" || root.activeTypes.length > 0
+                    || root.activeDateFilter !== "" || root.activeSizeFilter !== ""
+                onClicked: root.propertyFilterChanged({ action: "saveAsView" })
+            }
+        }
+        Text {
+            visible: root.propertyFilterError !== ""
+            text: root.propertyFilterError
+            color: Theme.warning
+            font.pointSize: Theme.fontSmall
+            wrapMode: Text.Wrap
+        }
+    }
+
+    function applyPropertyFilter() {
+        if (!propertyKey)
+            return
+        propertyFilterError = ""
+        const definition = propertyDefinition(propertyKey)
+        const type = definition ? definition.value_type : "text"
+        const clause = { field: "property", key: propertyKey, op: propertyOperator }
+        if (propertyOperator !== "is_empty" && propertyOperator !== "is_set") {
+            if (type === "number" || type === "date" && propertyOperator === "within_days") {
+                if (!Number.isFinite(Number(propertyValue))) {
+                    propertyFilterError = qsTr("Enter a valid number.")
+                    return
+                }
+                clause.value = Number(propertyValue)
+            } else if (type === "boolean") {
+                if (propertyValue !== "true" && propertyValue !== "false") {
+                    propertyFilterError = qsTr("Enter true or false.")
+                    return
+                }
+                clause.value = propertyValue === "true"
+            } else if (type === "date") {
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(propertyValue)) {
+                    propertyFilterError = qsTr("Enter a date as YYYY-MM-DD.")
+                    return
+                }
+                clause.value = propertyValue
+            } else {
+                clause.value = propertyValue
+            }
+        }
+        propertyFilterChanged(clause)
     }
 }

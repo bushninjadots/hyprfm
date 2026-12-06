@@ -173,6 +173,28 @@ private slots:
         QVERIFY(!img.isNull());
     }
 
+    void testBareHexTintParsing()
+    {
+        // The QML folder tint passes RRGGBB without '#' so the URL cannot gain
+        // a fragment; both spellings must tint identically.
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QFileInfo fi(dir.filePath("icons/one/places/64/folder.svg"));
+        QVERIFY(QDir().mkpath(fi.absolutePath()));
+        QFile f(fi.absoluteFilePath());
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'>"
+                "<rect width='10' height='10' fill='#ff0000'/></svg>");
+        f.close();
+        qputenv("XDG_DATA_DIRS", dir.path().toUtf8());
+
+        IconProvider provider("one");
+        QSize size;
+        QImage img = provider.requestImage("folder?theme=one&color=debcdf", &size, QSize(32, 32));
+        QCOMPARE(img.pixelColor(16, 16), QColor("#debcdf"));
+        qunsetenv("XDG_DATA_DIRS");
+    }
+
     void testInvalidTintColor()
     {
         IconProvider provider("Adwaita");

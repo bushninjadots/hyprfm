@@ -10,7 +10,7 @@ depends=(
     'glib2'
     'gvfs'
     'kwindowsystem'
-    'qt6-base'
+    'qt6-base'  # also Qt6 Sql + the QSQLITE driver for the knowledge store (it depends on sqlite)
     'qt6-declarative'
     'qt6-svg'
     'qt6-wayland'

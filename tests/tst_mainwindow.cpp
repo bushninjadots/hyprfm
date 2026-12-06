@@ -574,10 +574,68 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(app.window, "openSettingsPanel"));
         QObject *panel = app.window->findChild<QObject *>(QStringLiteral("settingsPanel"));
         QVERIFY(panel);
-        QVERIFY(QMetaObject::invokeMethod(panel, "showSection", Q_ARG(QVariant, 4)));
+        QVERIFY(QMetaObject::invokeMethod(panel, "showSection", Q_ARG(QVariant, 5)));
         auto *panelWindow = qobject_cast<QQuickWindow *>(panel);
         QVERIFY(panelWindow);
         QTRY_VERIFY(App::findText(panelWindow->contentItem(), QStringLiteral("v9.9.9-test")));
+    }
+
+    void testSettingsKnowledgePageControlsWithoutAService()
+    {
+        App app;
+        QVERIFY(app.load());
+        QVERIFY(QMetaObject::invokeMethod(app.window, "openSettingsPanel"));
+        QObject *panel = app.window->findChild<QObject *>(QStringLiteral("settingsPanel"));
+        QVERIFY(panel);
+        QVERIFY(QMetaObject::invokeMethod(panel, "showSection", Q_ARG(QVariant, 3)));
+        auto *panelWindow = qobject_cast<QQuickWindow *>(panel);
+        QVERIFY(panelWindow);
+        for (const char *name : {"knowledgeReduceMotion", "knowledgePageAutosave",
+                                 "knowledgeInspectorLayout", "knowledgeBoardGroup",
+                                 "knowledgeCalendarDate", "knowledgeDatabasePath",
+                                 "knowledgeBackupNow"})
+            QTRY_VERIFY2(panelWindow->findChild<QObject *>(QString::fromLatin1(name)), name);
+        QCOMPARE(panel->property("draftPageAutosaveMs").toInt(), 500);
+        QCOMPARE(panel->property("draftInspectorDefaultLayout").toString(), QStringLiteral("auto"));
+        QVERIFY(panel->property("knowledgeDefinitionsFailed").toBool());
+        QCOMPARE(panel->property("boardGroupLabels").toList().size(), 1);   // Automatic only
+        QCOMPARE(panel->property("calendarDateLabels").toList().size(), 1);
+    }
+
+    void testSettingsKnowledgeControlRoundTripsConfig()
+    {
+        App app;
+        QVERIFY(app.load());
+        QVERIFY(QMetaObject::invokeMethod(app.window, "openSettingsPanel"));
+        QObject *panel = app.window->findChild<QObject *>(QStringLiteral("settingsPanel"));
+        QVERIFY(panel);
+        QVERIFY(QMetaObject::invokeMethod(panel, "showSection", Q_ARG(QVariant, 3)));
+        auto *config = qobject_cast<ConfigManager *>(
+            app.engine.rootContext()->contextProperty("config").value<QObject *>());
+        QVERIFY(config);
+
+        panel->setProperty("draftReduceMotion", true);
+        panel->setProperty("draftPageAutosaveMs", 850);
+        panel->setProperty("draftBoardGroupProperty", QStringLiteral("priority"));
+        panel->setProperty("draftCalendarDateProperty", QStringLiteral("due"));
+        QVERIFY(QMetaObject::invokeMethod(panel, "applySettingsNow"));
+
+        QCOMPARE(config->reduceMotion(), true);
+        QCOMPARE(config->pageAutosaveMs(), 850);
+        QCOMPARE(config->boardGroupProperty(), QStringLiteral("priority"));
+        QCOMPARE(config->calendarDateProperty(), QStringLiteral("due"));
+
+        // The app's config manager reloads the file it wrote, and a fresh one
+        // parses the same values.
+        config->reload();
+        QCOMPARE(config->reduceMotion(), true);
+        QCOMPARE(config->pageAutosaveMs(), 850);
+        QCOMPARE(config->boardGroupProperty(), QStringLiteral("priority"));
+        QCOMPARE(config->calendarDateProperty(), QStringLiteral("due"));
+        ConfigManager reopened(config->configPath());
+        QCOMPARE(reopened.pageAutosaveMs(), 850);
+        QCOMPARE(reopened.boardGroupProperty(), QStringLiteral("priority"));
+        QVERIFY(QFile::exists(config->configPath()));
     }
 
     void testSettingsDropdownsAreAllPopulated()
@@ -1881,8 +1939,8 @@ private slots:
         // A view clamps what it accepts and the mirror writes the clamped
         // value back, so session.json never keeps something unusable.
         app.sessionState->setGridColumns(99);
-        QTRY_COMPARE(grid->property("columnCount").toInt(), 12);
-        QTRY_COMPARE(app.sessionState->gridColumns(), 12);
+        QTRY_COMPARE(grid->property("columnCount").toInt(), 20);
+        QTRY_COMPARE(app.sessionState->gridColumns(), 20);
     }
 
     // Resizing the window changes how many grid columns fit, not the icon

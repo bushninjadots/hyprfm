@@ -219,6 +219,20 @@
             "${gvfsClientModule pkgs}/lib/gio/modules:${pkgs.glib-networking}/lib/gio/modules"
           ];
 
+          # The knowledge store uses Qt6 Sql's QSQLITE driver. It comes with
+          # qtbase (built against the system sqlite) and wrapQtAppsHook puts
+          # qtbase's plugins on QT_PLUGIN_PATH, so nothing extra is needed;
+          # this fails the build if a nixpkgs qtbase ever stops shipping it.
+          # (At runtime a missing driver just leaves knowledge features off.)
+          doInstallCheck = true;
+          installCheckPhase = ''
+            runHook preInstallCheck
+            test -f ${pkgs.kdePackages.qtbase}/${
+              pkgs.kdePackages.qtbase.qtPluginPrefix or "lib/qt-6/plugins"
+            }/sqldrivers/libqsqlite.so
+            runHook postInstallCheck
+          '';
+
           meta = with pkgs.lib; {
             description = "A lightweight Qt6/QML file manager for Hyprland";
             homepage = "https://github.com/soyeb-jim285/hyprfm";

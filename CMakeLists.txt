@@ -11,7 +11,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 DBus Svg Network Concurrent)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 DBus Svg Network Concurrent Sql)
 find_package(KF6WindowSystem QUIET)
 
 # Built-in terminal on libghostty-vt, Ghostty's terminal core (MIT). Its C API
@@ -58,6 +58,19 @@ if(HYPRFM_TERMINAL)
 endif()
 
 add_subdirectory(src)
+
+# Developer-only benchmark fixture. Off by default so neither CI nor a normal
+# build compiles it, and never registered as a test: its output is timing data
+# for a human, not an assertion.
+option(HYPRFM_BUILD_BENCHMARKS "Build developer-only benchmark tools" OFF)
+if(HYPRFM_BUILD_BENCHMARKS)
+    add_executable(knowledge-benchmark
+        tools/knowledge-benchmark.cpp
+        src/services/knowledgestore.cpp
+    )
+    target_include_directories(knowledge-benchmark PRIVATE ${CMAKE_SOURCE_DIR}/src)
+    target_link_libraries(knowledge-benchmark PRIVATE Qt6::Core Qt6::Sql)
+endif()
 
 # Install themes
 install(DIRECTORY themes/ DESTINATION share/hyprfm/themes FILES_MATCHING PATTERN "*.toml")

@@ -20,9 +20,51 @@ target_include_directories(tst_themeloader PRIVATE
 )
 target_compile_definitions(tst_themeloader PRIVATE
     THEMES_DIR="${CMAKE_SOURCE_DIR}/themes"
+    QML_SOURCE_DIR="${CMAKE_SOURCE_DIR}/src/qml"
 )
-target_link_libraries(tst_themeloader PRIVATE Qt6::Test Qt6::Core Qt6::Gui)
+target_link_libraries(tst_themeloader PRIVATE Qt6::Test Qt6::Core Qt6::Gui Qt6::Qml)
 add_test(NAME tst_themeloader COMMAND tst_themeloader)
+
+add_executable(tst_knowledgestore tst_knowledgestore.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/knowledgestore.cpp
+)
+target_include_directories(tst_knowledgestore PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(tst_knowledgestore PRIVATE Qt6::Test Qt6::Core Qt6::Sql)
+add_test(NAME tst_knowledgestore COMMAND tst_knowledgestore)
+add_executable(tst_knowledgeservice tst_knowledgeservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/knowledgestore.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/knowledgeservice.cpp
+)
+target_include_directories(tst_knowledgeservice PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(tst_knowledgeservice PRIVATE Qt6::Test Qt6::Core Qt6::Sql)
+add_test(NAME tst_knowledgeservice COMMAND tst_knowledgeservice)
+
+add_executable(tst_knowledgequery tst_knowledgequery.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/knowledgestore.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/knowledgeservice.cpp
+)
+target_include_directories(tst_knowledgequery PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(tst_knowledgequery PRIVATE Qt6::Test Qt6::Core Qt6::Sql)
+add_test(NAME tst_knowledgequery COMMAND tst_knowledgequery)
+
+add_executable(tst_knowledgequerymodel tst_knowledgequerymodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/knowledgestore.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/knowledgeservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/models/knowledgequerymodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/models/savedviewsmodel.cpp
+)
+target_include_directories(tst_knowledgequerymodel PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(tst_knowledgequerymodel PRIVATE Qt6::Test Qt6::Core Qt6::Sql)
+add_test(NAME tst_knowledgequerymodel COMMAND tst_knowledgequerymodel)
+
+# Upgrade smoke (Task 10): fresh profile, empty v0 database, an existing
+# profile that only has settings/bookmarks, and a future user_version.
+add_executable(tst_knowledgemigration tst_knowledgemigration.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/knowledgestore.cpp
+)
+target_include_directories(tst_knowledgemigration PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(tst_knowledgemigration PRIVATE Qt6::Test Qt6::Core Qt6::Sql)
+add_test(NAME tst_knowledgemigration COMMAND tst_knowledgemigration)
 
 add_executable(tst_tabmodel tst_tabmodel.cpp
     ${CMAKE_SOURCE_DIR}/src/models/tabmodel.cpp
@@ -110,12 +152,14 @@ add_executable(tst_filesystemmodel tst_filesystemmodel.cpp
     ${CMAKE_SOURCE_DIR}/src/models/filesystemmodel.cpp
     ${CMAKE_SOURCE_DIR}/src/services/xdgtrash.cpp
     ${CMAKE_SOURCE_DIR}/src/services/gitstatusservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/knowledgeservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/knowledgestore.cpp
 )
 target_include_directories(tst_filesystemmodel PRIVATE
     ${CMAKE_SOURCE_DIR}/src
     ${CMAKE_SOURCE_DIR}/src/third_party
 )
-target_link_libraries(tst_filesystemmodel PRIVATE Qt6::Test Qt6::Core Qt6::Gui Qt6::Svg Qt6::Concurrent)
+target_link_libraries(tst_filesystemmodel PRIVATE Qt6::Test Qt6::Core Qt6::Gui Qt6::Svg Qt6::Concurrent Qt6::Sql)
 add_test(NAME tst_filesystemmodel COMMAND tst_filesystemmodel)
 
 add_executable(tst_detailedview tst_detailedview.cpp viewharness.h
@@ -403,3 +447,53 @@ set_tests_properties(tst_filepicker_window PROPERTIES
     RUN_SERIAL TRUE
     TIMEOUT 30
 )
+
+# Knowledge inspector (Task 5): the pane against a service stub, plus Main.qml.
+add_executable(tst_knowledgeviews tst_knowledgeviews.cpp viewharness.h
+    ${CMAKE_SOURCE_DIR}/src/services/configmanager.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/themeloader.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/clipboardmanager.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/fileoperations.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/xdgtrash.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/giotransferworker.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/draghelper.cpp
+    ${CMAKE_SOURCE_DIR}/src/models/tabmodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/models/tablistmodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/models/bookmarkmodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/models/filesystemmodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/models/devicemodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/models/recentfilesmodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/models/searchresultsmodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/models/searchproxymodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/searchservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/undomanager.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/previewservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/diskusageservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/remoteaccessservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/rcloneservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/runtimefeaturesservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/dependencychecker.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/gitstatusservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/sessionstate.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/metadataextractor.cpp
+    ${CMAKE_SOURCE_DIR}/src/providers/thumbnailprovider.cpp
+    ${CMAKE_SOURCE_DIR}/src/providers/pdfpreviewprovider.cpp
+)
+target_include_directories(tst_knowledgeviews PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/src/third_party)
+target_compile_definitions(tst_knowledgeviews PRIVATE
+    TEST_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    TEST_MODULE_DIR="${CMAKE_BINARY_DIR}/src"
+    HYPRFM_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    HYPRFM_DATA_DIR="${CMAKE_SOURCE_DIR}"
+    HYPRFM_VERSION="test"
+)
+target_link_libraries(tst_knowledgeviews PRIVATE Qt6::Test Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus Qt6::Svg Qt6::Network Qt6::Concurrent PkgConfig::GIO)
+add_dependencies(tst_knowledgeviews hyprfm)
+qt_add_resources(tst_knowledgeviews "knowledgeviews_logo"
+    PREFIX "/HyprFM"
+    BASE "${CMAKE_SOURCE_DIR}/dist"
+    FILES "${CMAKE_SOURCE_DIR}/dist/io.github.soyeb_jim285.HyprFM.svg")
+add_test(NAME tst_knowledgeviews COMMAND tst_knowledgeviews)
+# The inspector harness loads Main.qml and can flake on real window activation
+# under a compositor; sibling QML harnesses run on the offscreen QPA too.
+set_tests_properties(tst_knowledgeviews PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

@@ -251,6 +251,12 @@ modules:
       # Required by Flathub: every app must install its license file to
       # $FLATPAK_DEST/share/licenses/$FLATPAK_ID.
       - install -Dm644 LICENSE /app/share/licenses/io.github.soyeb_jim285.HyprFM/LICENSE
+      # The knowledge store uses Qt6 Sql's QSQLITE driver. org.kde.Platform's
+      # qtbase provides Qt6 Sql and its sqldrivers, so nothing is bundled for
+      # it; this only stops the build if a runtime bump ever drops the driver.
+      # (At runtime a missing driver just leaves knowledge features off.)
+      # qtpaths6 was dropped upstream in Qt 6.11; take whichever exists.
+      - qpt=$(command -v qtpaths6 || command -v qtpaths); test -f "$("$qpt" --query QT_INSTALL_PLUGINS)/sqldrivers/libqsqlite.so"
     sources:
       # ── FLATHUB SUBMISSION ──
       - type: git

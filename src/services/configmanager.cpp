@@ -7,7 +7,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QSet>
 #include <QKeySequence>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <sstream>
 #include <climits>
@@ -56,6 +58,12 @@ bool validSidebarHeader(const QString &header)
 {
     return header == QLatin1String("name") || header == QLatin1String("logo")
            || header == QLatin1String("button") || header == QLatin1String("none");
+}
+
+bool validInspectorLayout(const QString &layout)
+{
+    return layout == QLatin1String("auto") || layout == QLatin1String("dock")
+           || layout == QLatin1String("overlay");
 }
 }
 
@@ -117,7 +125,72 @@ const ShortcutSpec kShortcutSpecs[] = {
     {"settings", "Open Settings"},
     {"edit_config", "Edit config.toml"},
     {"keyboard_shortcuts", "Open Keyboard Shortcuts"},
+    {"toggle_inspector", "Toggle Inspector"},
+    {"inspector_dock", "Toggle Inspector Dock"},
+    {"page_editor", "Open Page"},
+    {"save_view", "Save View"},
+    {"knowledge_board", "Board View"},
+    {"knowledge_calendar", "Calendar View"},
+    {"knowledge_gallery", "Gallery View"},
 };
+
+// Rebindable actions listed under "Knowledge" in the shortcuts dialog.
+bool isKnowledgeAction(const QString &action)
+{
+    static const QSet<QString> actions{
+        QStringLiteral("toggle_inspector"), QStringLiteral("inspector_dock"),
+        QStringLiteral("page_editor"), QStringLiteral("save_view"),
+        QStringLiteral("knowledge_board"), QStringLiteral("knowledge_calendar"),
+        QStringLiteral("knowledge_gallery")};
+    return actions.contains(action);
+}
+
+// Keys that are documented but not rebindable. `global` ones are real
+// window-wide sequences and take part in conflict detection; the others are
+// scoped to one surface (Quick Preview, the page editor).
+struct FixedShortcut {
+    const char *label;
+    const char *sequence;
+    const char *group;
+    const char *scope;
+    bool global;
+};
+
+const FixedShortcut kFixedShortcuts[] = {
+    {"Cycle Page Mode (Edit / Preview / Split)", "Ctrl+Shift+M", "Knowledge", "Page editor", false},
+    {"Add Property", "", "Knowledge", "Inspector button only", false},
+    {"Quick Preview: Set Rating", "0 – 5", "Knowledge", "Quick Preview", false},
+    {"Quick Preview: Edit Tags", "T", "Knowledge", "Quick Preview", false},
+    {"Quick Preview: Page Tab", "P", "Knowledge", "Quick Preview", false},
+    {"Quick Preview: Open in Inspector", "I", "Knowledge", "Quick Preview", false},
+    {"Go to Tab 1–8 / Last Tab", "Alt+1 … Alt+9", "Tabs", "Window", false},
+};
+
+// The real sequences behind the global fixed rows above (Alt+1..9 tab jumps).
+QStringList fixedGlobalSequences()
+{
+    QStringList out;
+    for (int i = 1; i <= 9; ++i)
+        out << QStringLiteral("Alt+%1").arg(i);
+    return out;
+}
+
+// Sequences handled by an item-level Keys handler rather than a window-wide
+// Shortcut: the Quick Preview fast keys. A global binding on one of these
+// still shadows the item handler unless the focused item claims it with
+// ShortcutOverride, so the dialog has to report them as conflicts too.
+// The page editor's Ctrl+Shift+M is left out: it already claims that key in
+// ShortcutOverride, so a global binding never shadows it while editing.
+QList<QPair<QString, QString>> fixedScopedSequences()
+{
+    QList<QPair<QString, QString>> out;
+    for (int n = 0; n <= 5; ++n)
+        out.append({QStringLiteral("Quick Preview: Set Rating"), QString::number(n)});
+    out.append({QStringLiteral("Quick Preview: Edit Tags"), QStringLiteral("T")});
+    out.append({QStringLiteral("Quick Preview: Page Tab"), QStringLiteral("P")});
+    out.append({QStringLiteral("Quick Preview: Open in Inspector"), QStringLiteral("I")});
+    return out;
+}
 
 QStringList iconSearchDirs()
 {
@@ -210,6 +283,13 @@ QMap<QString, QString> ConfigManager::s_defaultShortcuts = {
     {"settings", "Ctrl+,"},
     {"edit_config", "Ctrl+Shift+,"},
     {"keyboard_shortcuts", "Ctrl+?"},
+    {"toggle_inspector", "Ctrl+I"},
+    {"inspector_dock", "Ctrl+Shift+I"},
+    {"page_editor", "Ctrl+Shift+P"},
+    {"save_view", "Ctrl+Shift+S"},
+    {"knowledge_board", "Ctrl+4"},
+    {"knowledge_calendar", "Ctrl+5"},
+    {"knowledge_gallery", "Ctrl+6"},
 };
 
 ConfigManager::ConfigManager(const QString &configPath, QObject *parent, const QStringList &themesDirs,
@@ -375,6 +455,7 @@ void ConfigManager::setDefaults()
     m_transparencyEnabled = true;
     m_transparencyLevel = 1.0;
     m_animationsEnabled = true;
+    m_reduceMotion = false;
     m_animDurationFast = 100;
     m_animDuration = 200;
     m_animDurationSlow = 350;
@@ -384,6 +465,10 @@ void ConfigManager::setDefaults()
     m_showWindowControls = false;  // overridden by runtime detection
     m_showWindowControlsExplicit = false;
     m_windowButtonLayout = QStringLiteral(":minimize,maximize,close");
+    m_pageAutosaveMs = 500;
+    m_inspectorDefaultLayout = QStringLiteral("auto");
+    m_boardGroupProperty.clear();
+    m_calendarDateProperty.clear();
     m_shortcuts = s_defaultShortcuts;
 }
 
@@ -567,6 +652,8 @@ void ConfigManager::loadConfig()
             m_transparencyLevel = qBound(0.0, *v, 1.0);
         if (auto v = config["appearance"]["animations_enabled"].value<bool>())
             m_animationsEnabled = *v;
+        if (auto v = config["appearance"]["reduce_motion"].value<bool>())
+            m_reduceMotion = *v;
         if (auto v = config["appearance"]["anim_duration_fast"].value<int64_t>())
             m_animDurationFast = qBound(0, static_cast<int>(*v), 1000);
         if (auto v = config["appearance"]["anim_duration"].value<int64_t>())
@@ -587,6 +674,19 @@ void ConfigManager::loadConfig()
         }
         if (auto v = config["window"]["button_layout"].value<std::string>())
             m_windowButtonLayout = QString::fromStdString(*v);
+
+        // Knowledge layer
+        if (auto v = config["knowledge"]["page_autosave_ms"].value<int64_t>())
+            m_pageAutosaveMs = qBound(kPageAutosaveMinMs, int(*v), kPageAutosaveMaxMs);
+        if (auto v = config["knowledge"]["inspector_default_layout"].value<std::string>()) {
+            const QString layout = QString::fromStdString(*v).trimmed().toLower();
+            if (validInspectorLayout(layout))
+                m_inspectorDefaultLayout = layout;
+        }
+        if (auto v = config["knowledge"]["board_group_property"].value<std::string>())
+            m_boardGroupProperty = QString::fromStdString(*v).trimmed();
+        if (auto v = config["knowledge"]["calendar_date_property"].value<std::string>())
+            m_calendarDateProperty = QString::fromStdString(*v).trimmed();
 
         if (auto arr = config["bookmarks"]["paths"].as_array()) {
             m_bookmarks.clear();
@@ -847,12 +947,28 @@ transparency_level = 1.0
 # Linear | InCubic | OutCubic | InOutCubic | OutBack | InOutQuad | OutQuad
 # | OutExpo | InOutExpo | Bezier
 animations_enabled = true
+# Keep fades but drop travel and scaling (inspector, page, tag chips, Quick
+# Preview). animations_enabled = false still makes everything instant.
+reduce_motion = false
 anim_duration_fast = 100
 anim_duration = 200
 anim_duration_slow = 350
 anim_curve_enter = "OutCubic"
 anim_curve_exit = "InCubic"
 anim_curve_transition = "Bezier"
+
+[knowledge]
+# Knowledge layer behaviour. These match the Settings → Knowledge page.
+# Delay before the page editor autosaves after the last keystroke, in
+# milliseconds (clamped to 200-3000).
+page_autosave_ms = 500
+# Where the inspector opens when the window has no per-session pin:
+# "auto" (dock when it fits, overlay when narrow), "dock" or "overlay".
+inspector_default_layout = "auto"
+# Board group-by property key. Empty = "status", else the first enum property.
+board_group_property = ""
+# Calendar date property key. Empty = the first date property.
+calendar_date_property = ""
 
 [window]
 # Draw minimize/maximize/close buttons in HyprFM's own title bar.
@@ -959,6 +1075,17 @@ current_fraction = 0.5
 # settings          = "Ctrl+,"
 # edit_config       = "Ctrl+Shift+,"
 # keyboard_shortcuts = "Ctrl+?"
+# Knowledge layer
+# toggle_inspector  = "Ctrl+I"
+# inspector_dock    = "Ctrl+Shift+I"
+# page_editor       = "Ctrl+Shift+P"
+# save_view         = "Ctrl+Shift+S"
+# knowledge_board   = "Ctrl+4"
+# knowledge_calendar = "Ctrl+5"
+# knowledge_gallery = "Ctrl+6"
+# Fixed keys (not rebindable): Ctrl+Shift+M cycles the page editor mode;
+# in Quick Preview 0-5 rate, T edits tags, P shows the page, I opens the
+# inspector; Alt+1..9 jump to tabs. "Add property" has no key in v1.
 )");
 }
 
@@ -988,7 +1115,8 @@ void ConfigManager::seedDocumentedConfig()
 QStringList ConfigManager::knownListColumns()
 {
     return {"name", "size", "modified", "type", "permissions", "owner", "group",
-            "created", "accessed", "extension", "mime", "git", "symlink"};
+            "created", "accessed", "extension", "mime", "git", "symlink",
+            "rating", "tags", "pages"};
 }
 
 // Drops unknown/duplicate keys, keeps "name" present, fills every width with
@@ -999,13 +1127,19 @@ void ConfigManager::setListColumnsNormalized(const QStringList &columns, const Q
         {"size", 110}, {"modified", 140}, {"type", 80}, {"permissions", 90},
         {"owner", 90}, {"group", 90}, {"created", 140}, {"accessed", 140},
         {"extension", 70}, {"mime", 160}, {"git", 70}, {"symlink", 180},
+        {"rating", 70}, {"tags", 170}, {"pages", 70},
     };
+    static const QRegularExpression propertyColumnPattern(
+        QStringLiteral("^prop:[A-Za-z0-9_.-]{1,64}$"));
     constexpr int kMinWidth = 40;
     const QStringList known = knownListColumns();
+    auto isKnownColumn = [&known](const QString &key) {
+        return known.contains(key) || propertyColumnPattern.match(key).hasMatch();
+    };
 
     QStringList normalized;
     for (const QString &c : columns) {
-        if (known.contains(c) && !normalized.contains(c))
+        if (isKnownColumn(c) && !normalized.contains(c))
             normalized.append(c);
     }
     if (!normalized.contains("name"))
@@ -1015,8 +1149,12 @@ void ConfigManager::setListColumnsNormalized(const QStringList &columns, const Q
     m_listColumns = normalized;
 
     m_listColumnWidths = defaultWidths;
+    for (const QString &column : normalized) {
+        if (column.startsWith(QStringLiteral("prop:")))
+            m_listColumnWidths.insert(column, 160);
+    }
     for (auto it = widths.constBegin(); it != widths.constEnd(); ++it) {
-        if (defaultWidths.contains(it.key()))
+        if (defaultWidths.contains(it.key()) || propertyColumnPattern.match(it.key()).hasMatch())
             m_listColumnWidths[it.key()] = qMax(kMinWidth, it.value().toInt());
     }
 }
@@ -1106,6 +1244,7 @@ QString ConfigManager::configPath() const { return m_configPath; }
 bool ConfigManager::transparencyEnabled() const { return m_transparencyEnabled; }
 double ConfigManager::transparencyLevel() const { return m_transparencyLevel; }
 bool ConfigManager::animationsEnabled() const { return m_animationsEnabled; }
+bool ConfigManager::reduceMotion() const { return m_reduceMotion; }
 int ConfigManager::animDurationFast() const { return m_animDurationFast; }
 int ConfigManager::animDuration() const { return m_animDuration; }
 int ConfigManager::animDurationSlow() const { return m_animDurationSlow; }
@@ -1145,10 +1284,108 @@ QVariantList ConfigManager::shortcutDefinitions() const
         definition.insert("label", QString::fromUtf8(spec.label));
         definition.insert("defaultSequence", s_defaultShortcuts.value(action));
         definition.insert("sequence", m_shortcuts.value(action, s_defaultShortcuts.value(action)));
+        definition.insert("group", isKnowledgeAction(action) ? QStringLiteral("Knowledge")
+                                                              : QStringLiteral("General"));
+        definition.insert("fixed", false);
         definitions.append(definition);
     }
 
     return definitions;
+}
+
+QVariantList ConfigManager::fixedShortcutDefinitions() const
+{
+    QVariantList out;
+    for (const auto &spec : kFixedShortcuts) {
+        out.append(QVariantMap{{"action", QString()},
+                               {"label", QString::fromUtf8(spec.label)},
+                               {"sequence", QString::fromUtf8(spec.sequence)},
+                               {"defaultSequence", QString::fromUtf8(spec.sequence)},
+                               {"group", QString::fromUtf8(spec.group)},
+                               {"scope", QString::fromUtf8(spec.scope)},
+                               {"fixed", true}});
+    }
+    return out;
+}
+
+// Rebindable actions that share a sequence with another action or with a
+// fixed key (Alt+1..9, Quick Preview 0–5/T/P/I). Qt drops an ambiguous
+// Shortcut, so each line names both sides: "Label A / Label B: Seq".
+QStringList ConfigManager::shortcutConflicts() const
+{
+    const QVariantMap conflicts = shortcutConflictMap();
+    QStringList out;
+    QHash<QString, QString> seen;   // portable sequence -> first label
+    for (const QString &seq : fixedGlobalSequences())
+        seen.insert(QKeySequence(seq).toString(QKeySequence::PortableText), QStringLiteral("Go to Tab"));
+    for (const auto &scoped : fixedScopedSequences())
+        seen.insert(QKeySequence(scoped.second).toString(QKeySequence::PortableText), scoped.first);
+    for (const auto &spec : kShortcutSpecs) {
+        const QString action = QString::fromUtf8(spec.action);
+        const QKeySequence seq(m_shortcuts.value(action, s_defaultShortcuts.value(action)));
+        if (seq.isEmpty())
+            continue;
+        const QString key = seq.toString(QKeySequence::PortableText);
+        const QString label = QString::fromUtf8(spec.label);
+        if (seen.contains(key)) {
+            if (conflicts.contains(action))
+                out << QStringLiteral("%1 / %2: %3").arg(seen.value(key), label, key);
+        } else {
+            seen.insert(key, label);
+        }
+    }
+    return out;
+}
+
+// action -> label of the other binding on the same key. Sequences are
+// normalised with QKeySequence::PortableText, so "Shift+Ctrl+Z" and
+// "Ctrl+Shift+Z" count as one key. Both rebindable actions on the key get an
+// entry, so the dialog can warn on either row. Empty when nothing clashes.
+QVariantMap ConfigManager::shortcutConflictMap() const { return shortcutConflictsFor({}); }
+
+// Same detector against a draft map (action -> sequence) from the shortcuts
+// dialog, so a newly recorded duplicate is flagged before it is saved.
+QVariantMap ConfigManager::shortcutConflictsFor(const QVariantMap &overrides) const
+{
+    struct Owner {
+        QString action;   // empty for a fixed key
+        QString label;
+    };
+    QHash<QString, QVector<Owner>> bySequence;
+
+    const auto add = [&bySequence](const QString &action, const QString &label,
+                                   const QString &sequence) {
+        if (sequence.trimmed().isEmpty())
+            return;
+        const QKeySequence key(sequence);
+        if (key.isEmpty())
+            return;
+        bySequence[key.toString(QKeySequence::PortableText)].append({action, label});
+    };
+
+    for (const QString &seq : fixedGlobalSequences())
+        add(QString(), QStringLiteral("Go to Tab"), seq);
+    for (const auto &scoped : fixedScopedSequences())
+        add(QString(), scoped.first, scoped.second);
+    for (const auto &spec : kShortcutSpecs) {
+        const QString action = QString::fromUtf8(spec.action);
+        const QString sequence = overrides.contains(action)
+            ? overrides.value(action).toString()
+            : m_shortcuts.value(action, s_defaultShortcuts.value(action));
+        add(action, QString::fromUtf8(spec.label), sequence);
+    }
+
+    QVariantMap out;
+    for (const QVector<Owner> &owners : std::as_const(bySequence)) {
+        if (owners.size() < 2)
+            continue;
+        for (int i = 0; i < owners.size(); ++i) {
+            if (owners.at(i).action.isEmpty())
+                continue;   // fixed rows are not rebindable, so no warning slot
+            out.insert(owners.at(i).action, owners.at((i + 1) % owners.size()).label);
+        }
+    }
+    return out;
 }
 
 QVariantList ConfigManager::customContextActions() const { return m_customContextActions; }
@@ -1445,6 +1682,7 @@ void ConfigManager::saveSettings(const QVariantMap &settings)
         || settings.contains("transparencyEnabled")
         || settings.contains("transparencyLevel")
         || settings.contains("animationsEnabled")
+        || settings.contains("reduceMotion")
         || settings.contains("animDurationFast")
         || settings.contains("animDuration")
         || settings.contains("animDurationSlow")
@@ -1488,6 +1726,10 @@ void ConfigManager::saveSettings(const QVariantMap &settings)
         appearance.insert_or_assign("transparency_enabled", m_transparencyEnabled);
         appearance.insert_or_assign("transparency_level", m_transparencyLevel);
         appearance.insert_or_assign("animations_enabled", m_animationsEnabled);
+        if (settings.contains("reduceMotion")) {
+            m_reduceMotion = settings.value("reduceMotion").toBool();
+            appearance.insert_or_assign("reduce_motion", m_reduceMotion);
+        }
 
         if (settings.contains("animDurationFast"))
             m_animDurationFast = qBound(0, settings.value("animDurationFast").toInt(), 1000);
@@ -1560,6 +1802,40 @@ void ConfigManager::saveSettings(const QVariantMap &settings)
 
         if (!windowTbl.empty())
             config.insert_or_assign("window", std::move(windowTbl));
+    }
+
+    const bool updatesKnowledge = settings.contains("pageAutosaveMs")
+        || settings.contains("inspectorDefaultLayout")
+        || settings.contains("boardGroupProperty")
+        || settings.contains("calendarDateProperty");
+    if (updatesKnowledge) {
+        toml::table knowledge;
+        if (auto existingKnowledge = config["knowledge"].as_table())
+            knowledge = *existingKnowledge;
+
+        if (settings.contains("pageAutosaveMs")) {
+            m_pageAutosaveMs = qBound(kPageAutosaveMinMs,
+                                      settings.value("pageAutosaveMs").toInt(),
+                                      kPageAutosaveMaxMs);
+            knowledge.insert_or_assign("page_autosave_ms", m_pageAutosaveMs);
+        }
+        if (settings.contains("inspectorDefaultLayout")) {
+            const QString layout = settings.value("inspectorDefaultLayout").toString().trimmed().toLower();
+            if (validInspectorLayout(layout)) {
+                m_inspectorDefaultLayout = layout;
+                knowledge.insert_or_assign("inspector_default_layout", layout.toStdString());
+            }
+        }
+        if (settings.contains("boardGroupProperty")) {
+            m_boardGroupProperty = settings.value("boardGroupProperty").toString().trimmed();
+            knowledge.insert_or_assign("board_group_property", m_boardGroupProperty.toStdString());
+        }
+        if (settings.contains("calendarDateProperty")) {
+            m_calendarDateProperty = settings.value("calendarDateProperty").toString().trimmed();
+            knowledge.insert_or_assign("calendar_date_property", m_calendarDateProperty.toStdString());
+        }
+        if (!knowledge.empty())
+            config.insert_or_assign("knowledge", std::move(knowledge));
     }
 
     writeConfigDocument(m_configPath, config);

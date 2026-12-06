@@ -27,12 +27,19 @@ FocusScope {
         // handler short-circuits until the user clicks something.
         if (listView) listView.interactive = true
         Qt.callLater(refreshFolderItemCounts)
+        Qt.callLater(refreshKnowledgeForViewport)
     }
+    // Search mode swaps in a proxy without the knowledge cache; returning to
+    // the directory swaps the model back while the view stays visible.
+    onViewModelChanged: Qt.callLater(refreshKnowledgeForViewport)
+    onRowHeightChanged: Qt.callLater(refreshKnowledgeForViewport)
     onVisibleChanged: {
-        if (visible)
+        if (visible) {
             Qt.callLater(refreshFolderItemCounts)
-        else
+            Qt.callLater(refreshKnowledgeForViewport)
+        } else {
             folderItemCounts = ({})
+        }
     }
 
     // Model bound by FileViewContainer
@@ -92,6 +99,34 @@ FocusScope {
             folderCountRequest = viewModel.requestFolderItemCounts(paths)
         else
             folderItemCounts = viewModel.folderItemCounts(paths)
+    }
+
+    // Knowledge summaries are only meaningful for the directory model. Search
+    // results and recents use their own models and deliberately have no
+    // knowledge cache, so the call is a no-op there instead of an error.
+    function knowledgeViewportModel() {
+        var m = root.viewModel
+        if (m && m.setVisibleRowRange && m.refreshKnowledgeForVisibleRows)
+            return m
+        return null
+    }
+
+    // Tell the model exactly which rows are on screen. The old call guessed
+    // from the last role reads, which missed rows and could not work for a
+    // freshly shown viewport.
+    function refreshKnowledgeForViewport() {
+        if (!root.visible || !listView || listView.count <= 0)
+            return
+        var m = knowledgeViewportModel()
+        if (!m)
+            return
+        var first = Math.max(0, Math.floor(listView.contentY / root.rowHeight))
+        var last = Math.min(listView.count - 1,
+            Math.ceil((listView.contentY + listView.height) / root.rowHeight))
+        if (last < first)
+            return
+        m.setVisibleRowRange(first, last - first + 1)
+        m.refreshKnowledgeForVisibleRows()
     }
 
     signal fileActivated(string filePath, bool isDirectory)
@@ -407,12 +442,24 @@ FocusScope {
         extension:   { label: "Ext",         role: "fileExtension",    align: Text.AlignLeft,  sortable: false },
         mime:        { label: "MIME type",   role: "mimeType",         align: Text.AlignLeft,  sortable: false },
         git:         { label: "Git",         role: "gitStatus",        align: Text.AlignLeft,  sortable: false },
-        symlink:     { label: "Link target", role: "symlinkTarget",    align: Text.AlignLeft,  sortable: false }
+        symlink:     { label: "Link target", role: "symlinkTarget",    align: Text.AlignLeft,  sortable: false },
+        rating:      { label: "Rating",      role: "rating",           align: Text.AlignRight, sortable: true },
+        tags:        { label: "Tags",         role: "tags",             align: Text.AlignLeft,  sortable: false },
+        pages:       { label: "Pages",        role: "pageCount",        align: Text.AlignRight, sortable: false }
     })
     // Display order and widths, mirrored from config so both panes stay in sync
     // and drags can update them live before saving on release.
     property var columns: config.listColumns
     property var columnWidths: config.listColumnWidths
+    readonly property var availableColumnKeys: {
+        var keys = Object.keys(columnCatalog)
+        for (var i = 0; i < columns.length; ++i) {
+            var key = columns[i]
+            if (key.indexOf("prop:") === 0 && keys.indexOf(key) < 0)
+                keys.push(key)
+        }
+        return keys
+    }
     readonly property int minColumnWidth: 40
     readonly property int fixedColumnsWidth: {
         var total = 0
@@ -461,11 +508,19 @@ FocusScope {
         }
     }
 
+    function columnSpec(key) {
+        if (columnCatalog[key])
+            return columnCatalog[key]
+        if (key.indexOf("prop:") === 0) {
+            return { label: key.substring(5), role: "knowledge", align: Text.AlignLeft, sortable: false }
+        }
+        return columnCatalog.name
+    }
     function columnWidth(key) {
         if (key === "name")
             return colName
         var w = columnWidths[key]
-        return w === undefined ? 80 : w
+        return w === undefined ? (key.indexOf("prop:") === 0 ? 160 : 80) : w
     }
     function setColumnWidth(key, width) {
         var w = Object.assign({}, columnWidths)
@@ -506,7 +561,16 @@ FocusScope {
                 return cnt + (cnt === 1 ? " item" : " items")
             return "\u2014"
         }
-        var value = row.model[columnCatalog[key].role]
+        if (key.indexOf("prop:") === 0) {
+            var summary = row.model.knowledge
+            if (!summary)
+                return ""
+            var customValue = summary[key.substring(5)]
+            return customValue === undefined || customValue === null ? "" : String(customValue)
+        }
+        var value = row.model[columnSpec(key).role]
+        if (key === "tags" && value)
+            return value.join(", ")
         return value === undefined || value === null ? "" : String(value)
     }
 
@@ -601,7 +665,7 @@ FocusScope {
                 spacing: 2
 
                 Repeater {
-                    model: Object.keys(root.columnCatalog).filter(function(k) { return k !== "name" })
+                    model: root.availableColumnKeys.filter(function(k) { return k !== "name" })
                     delegate: Rectangle {
                         required property string modelData
                         readonly property bool shown: root.columns.indexOf(modelData) >= 0
@@ -629,7 +693,7 @@ FocusScope {
                             }
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: root.columnCatalog[modelData].label
+                                text: root.columnSpec(modelData).label
                                 font.pointSize: Theme.fontNormal
                                 color: Theme.text
                             }
@@ -707,7 +771,7 @@ FocusScope {
                         id: hdrItem
                         required property int index
                         required property string key
-                        readonly property var spec: root.columnCatalog[key]
+                        readonly property var spec: root.columnSpec(key)
                         readonly property bool fills: key === "name"   // takes the remaining width, no grip
                         objectName: "headerColumn_" + key
                         width: root.columnWidth(key)
@@ -884,8 +948,14 @@ FocusScope {
             reuseItems: true
             cacheBuffer: 512
 
-            onCountChanged: Qt.callLater(root.refreshFolderItemCounts)
-            onMovementEnded: Qt.callLater(root.refreshFolderItemCounts)
+            onCountChanged: {
+                Qt.callLater(root.refreshFolderItemCounts)
+                Qt.callLater(root.refreshKnowledgeForViewport)
+            }
+            onMovementEnded: {
+                Qt.callLater(root.refreshFolderItemCounts)
+                Qt.callLater(root.refreshKnowledgeForViewport)
+            }
 
             focus: visible
             keyNavigationEnabled: false
@@ -1068,6 +1138,7 @@ FocusScope {
                                 visible: !detThumb.visible
                                 opacity: detRow.fileName.startsWith(".") ? Theme.hiddenIconOpacity : 1
                                 source: "image://icon/" + detRow.fileIconName + "?theme=" + config.iconTheme + "&r=" + config.iconRevision
+                                        + (detRow.isDir && Theme.hasFolderTint ? "&color=" + Theme.folderTint : "")
                                 sourceSize: Qt.size(root.detailIconSize * Screen.devicePixelRatio,
                                                     root.detailIconSize * Screen.devicePixelRatio)
                                 asynchronous: true
@@ -1205,7 +1276,7 @@ FocusScope {
                         color: Theme.subtext
                         font.pointSize: Theme.fontSmall
                         elide: Text.ElideRight
-                        horizontalAlignment: root.columnCatalog[key].align
+                        horizontalAlignment: root.columnSpec(key).align
                         rightPadding: 8
                         leftPadding: 4
                     }
@@ -1240,7 +1311,7 @@ FocusScope {
                         if (folderDropArea.containsDrag)
                             return Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.3)
                         if (detRow.isSelected)
-                            return Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.2)
+                            return Qt.rgba(Theme.highlight.r, Theme.highlight.g, Theme.highlight.b, 0.2)
                         if (rowMa.containsMouse)
                             return Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.05)
                         // Alternating rows
@@ -1249,7 +1320,7 @@ FocusScope {
                         return Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.025)
                     }
                     Behavior on color { ColorAnimation { duration: Theme.animDuration } }
-                    border.color: folderDropArea.containsDrag ? Theme.accent : (detRow.isSelected ? Theme.accent : "transparent")
+                    border.color: folderDropArea.containsDrag ? Theme.accent : (detRow.isSelected ? Theme.highlight : "transparent")
                     border.width: folderDropArea.containsDrag ? 2 : (detRow.isSelected ? 1 : 0)
 
                     Row {

@@ -50,6 +50,11 @@ Window {
     readonly property string defaultAnimCurveEnter: "OutCubic"
     readonly property string defaultAnimCurveExit: "InCubic"
     readonly property string defaultAnimCurveTransition: "Bezier"
+    readonly property bool defaultReduceMotion: false
+    readonly property int defaultPageAutosaveMs: 500
+    readonly property string defaultInspectorDefaultLayout: "auto"
+    readonly property string defaultBoardGroupProperty: ""
+    readonly property string defaultCalendarDateProperty: ""
     readonly property bool defaultShowWindowControls: false
     readonly property string defaultWindowButtonLayout: ":minimize,maximize,close"
     readonly property string defaultSortBy: "name"
@@ -107,12 +112,27 @@ Window {
     property bool draftTransparencyEnabled: config.transparencyEnabled
     property real draftTransparencyLevel: config.transparencyLevel
     property bool draftAnimationsEnabled: config.animationsEnabled
+    property bool draftReduceMotion: config.reduceMotion
     property int draftAnimDurationFast: config.animDurationFast
     property int draftAnimDuration: config.animDuration
     property int draftAnimDurationSlow: config.animDurationSlow
     property string draftAnimCurveEnter: config.animCurveEnter
     property string draftAnimCurveExit: config.animCurveExit
     property string draftAnimCurveTransition: config.animCurveTransition
+
+    property int draftPageAutosaveMs: config.pageAutosaveMs
+    property string draftInspectorDefaultLayout: config.inspectorDefaultLayout
+    property string draftBoardGroupProperty: config.boardGroupProperty
+    property string draftCalendarDateProperty: config.calendarDateProperty
+    readonly property var inspectorLayoutLabels: ["Auto", "Dock", "Overlay"]
+    readonly property var inspectorLayoutValues: ["auto", "dock", "overlay"]
+    property var knowledgeDefinitions: []
+    property bool knowledgeDefinitionsFailed: false
+    property int _knowledgeDefinitionsRequest: -1
+    property var knowledgeDatabaseInfo: ({})
+    property string knowledgeBackupStatus: ""
+    property bool knowledgeBackupRunning: false
+    property int _knowledgeBackupRequest: -1
 
     readonly property var curveOptions: ["OutCubic", "InOutCubic", "InCubic", "OutQuad", "InOutQuad", "OutExpo", "InOutExpo", "OutBack", "Linear", "Bezier"]
 
@@ -165,6 +185,7 @@ Window {
     Component { id: paletteSectionIcon; IconSettings {} }
     Component { id: layoutSectionIcon; IconPanelLeft {} }
     Component { id: motionSectionIcon; IconClock {} }
+    Component { id: knowledgeSectionIcon; IconBookmark {} }
     Component { id: toolsSectionIcon; IconFolder {} }
     Component { id: aboutSectionIcon; IconInfo {} }
 
@@ -176,6 +197,7 @@ Window {
         { title: "Look & Feel", iconComponent: paletteSectionIcon },
         { title: "Layout", iconComponent: layoutSectionIcon },
         { title: "Motion", iconComponent: motionSectionIcon },
+        { title: "Knowledge", iconComponent: knowledgeSectionIcon },
         { title: "Tools", iconComponent: toolsSectionIcon },
         { title: "About", iconComponent: aboutSectionIcon }
     ]
@@ -183,6 +205,7 @@ Window {
         { title: "Look & Feel", subtitle: "Theme, typography, icons, and surface styling.", iconComponent: paletteSectionIcon },
         { title: "Layout", subtitle: "Sidebar behavior, file visibility, and toolbar controls.", iconComponent: layoutSectionIcon },
         { title: "Motion", subtitle: "Animation timing and easing across the interface.", iconComponent: motionSectionIcon },
+        { title: "Knowledge", subtitle: "Tags, pages, views and the local knowledge database.", iconComponent: knowledgeSectionIcon },
         { title: "Tools", subtitle: "Shortcuts, remote locations, and config behavior.", iconComponent: toolsSectionIcon },
         { title: "About", subtitle: "Version, license, and where HyprFM lives.", iconComponent: aboutSectionIcon }
     ]
@@ -195,6 +218,10 @@ Window {
             compactSectionNav.currentIndex = index
         if (contentFlick)
             contentFlick.contentY = 0
+        if (index === 3) {
+            refreshKnowledgeDefinitions()
+            refreshKnowledgeDatabaseInfo()
+        }
     }
 
     function primeOptionSources() {
@@ -236,6 +263,89 @@ Window {
     function optionIndex(options, value, fallbackIndex) {
         var index = options.indexOf(value)
         return index >= 0 ? index : fallbackIndex
+    }
+
+    readonly property var boardGroupLabels: {
+        const labels = ["Automatic (status, else first enum)"]
+        for (let i = 0; i < root.knowledgeDefinitions.length; ++i) {
+            const def = root.knowledgeDefinitions[i]
+            if (def.value_type === "enum")
+                labels.push(def.label || def.key)
+        }
+        return labels
+    }
+
+    readonly property var boardGroupValues: {
+        const values = [""]
+        for (let i = 0; i < root.knowledgeDefinitions.length; ++i) {
+            const def = root.knowledgeDefinitions[i]
+            if (def.value_type === "enum")
+                values.push(def.key)
+        }
+        return values
+    }
+
+    readonly property var calendarDateLabels: {
+        const labels = ["Automatic (first date property)"]
+        for (let i = 0; i < root.knowledgeDefinitions.length; ++i) {
+            const def = root.knowledgeDefinitions[i]
+            if (def.value_type === "date")
+                labels.push(def.label || def.key)
+        }
+        return labels
+    }
+
+    readonly property var calendarDateValues: {
+        const values = [""]
+        for (let i = 0; i < root.knowledgeDefinitions.length; ++i) {
+            const def = root.knowledgeDefinitions[i]
+            if (def.value_type === "date")
+                values.push(def.key)
+        }
+        return values
+    }
+
+    function refreshKnowledgeDefinitions() {
+        if (typeof knowledge === "undefined" || !knowledge || knowledge.ready !== true) {
+            knowledgeDefinitions = []
+            knowledgeDefinitionsFailed = true
+            return
+        }
+        knowledgeDefinitionsFailed = false
+        _knowledgeDefinitionsRequest = knowledge.requestPropertyDefinitions()
+    }
+
+    function refreshKnowledgeDatabaseInfo() {
+        if (typeof knowledge === "undefined" || !knowledge
+                || typeof knowledge.databaseInfo !== "function") {
+            knowledgeDatabaseInfo = ({})
+            return
+        }
+        knowledgeDatabaseInfo = knowledge.databaseInfo()
+    }
+
+    function formatDatabaseSize(bytes) {
+        const value = Number(bytes) || 0
+        if (value < 1024)
+            return value + " B"
+        if (value < 1024 * 1024)
+            return (value / 1024).toFixed(1) + " KiB"
+        return (value / (1024 * 1024)).toFixed(1) + " MiB"
+    }
+
+    function openKnowledgeFolder() {
+        if (typeof knowledge !== "undefined" && knowledge
+                && typeof knowledge.databaseFolderUrl === "function")
+            Qt.openUrlExternally(knowledge.databaseFolderUrl())
+    }
+
+    function backupKnowledgeNow() {
+        if (knowledgeBackupRunning || typeof knowledge === "undefined" || !knowledge
+                || typeof knowledge.backupDatabase !== "function")
+            return
+        knowledgeBackupRunning = true
+        knowledgeBackupStatus = "Backing up…"
+        _knowledgeBackupRequest = knowledge.backupDatabase()
     }
 
     // Read from the theme's own background rather than its name. The old
@@ -307,12 +417,17 @@ Window {
         draftTransparencyEnabled = defaultTransparencyEnabled
         draftTransparencyLevel = defaultTransparencyLevel
         draftAnimationsEnabled = defaultAnimationsEnabled
+        draftReduceMotion = defaultReduceMotion
         draftAnimDurationFast = defaultAnimDurationFast
         draftAnimDuration = defaultAnimDuration
         draftAnimDurationSlow = defaultAnimDurationSlow
         draftAnimCurveEnter = defaultAnimCurveEnter
         draftAnimCurveExit = defaultAnimCurveExit
         draftAnimCurveTransition = defaultAnimCurveTransition
+        draftPageAutosaveMs = defaultPageAutosaveMs
+        draftInspectorDefaultLayout = defaultInspectorDefaultLayout
+        draftBoardGroupProperty = defaultBoardGroupProperty
+        draftCalendarDateProperty = defaultCalendarDateProperty
         draftShowWindowControls = defaultShowWindowControls
         draftWindowButtonLayout = defaultWindowButtonLayout
         draftSortBy = defaultSortBy
@@ -366,12 +481,17 @@ Window {
             draftTransparencyEnabled = config.transparencyEnabled
             draftTransparencyLevel = config.transparencyLevel
             draftAnimationsEnabled = config.animationsEnabled
+            draftReduceMotion = config.reduceMotion
             draftAnimDurationFast = config.animDurationFast
             draftAnimDuration = config.animDuration
             draftAnimDurationSlow = config.animDurationSlow
             draftAnimCurveEnter = config.animCurveEnter
             draftAnimCurveExit = config.animCurveExit
             draftAnimCurveTransition = config.animCurveTransition
+            draftPageAutosaveMs = config.pageAutosaveMs
+            draftInspectorDefaultLayout = config.inspectorDefaultLayout
+            draftBoardGroupProperty = config.boardGroupProperty
+            draftCalendarDateProperty = config.calendarDateProperty
             draftShowWindowControls = config.showWindowControls
             draftWindowButtonLayout = config.windowButtonLayout
             draftSortBy = config.sortBy
@@ -451,12 +571,17 @@ Window {
             transparencyEnabled: draftTransparencyEnabled,
             transparencyLevel: draftTransparencyLevel,
             animationsEnabled: draftAnimationsEnabled,
+            reduceMotion: draftReduceMotion,
             animDurationFast: draftAnimDurationFast,
             animDuration: draftAnimDuration,
             animDurationSlow: draftAnimDurationSlow,
             animCurveEnter: draftAnimCurveEnter,
             animCurveExit: draftAnimCurveExit,
             animCurveTransition: draftAnimCurveTransition,
+            pageAutosaveMs: draftPageAutosaveMs,
+            inspectorDefaultLayout: draftInspectorDefaultLayout,
+            boardGroupProperty: draftBoardGroupProperty,
+            calendarDateProperty: draftCalendarDateProperty,
             showWindowControls: draftShowWindowControls,
             windowButtonLayout: draftWindowButtonLayout,
             sortBy: draftSortBy,
@@ -508,6 +633,43 @@ Window {
         id: settingsApplyTimer
         interval: 140
         onTriggered: root.applyPendingSettings()
+    }
+
+    Connections {
+        target: (typeof knowledge !== "undefined") ? knowledge : null
+        ignoreUnknownSignals: true
+
+        function onDefinitionsReady(requestId, rows) {
+            if (requestId !== root._knowledgeDefinitionsRequest)
+                return
+            root.knowledgeDefinitions = rows
+            root.knowledgeDefinitionsFailed = false
+        }
+
+        function onPropertyDefinitionsChanged() {
+            if (root.visible && root.currentSectionIndex === 3)
+                root.refreshKnowledgeDefinitions()
+        }
+
+        function onDatabaseReadyChanged() {
+            if (root.visible && root.currentSectionIndex === 3) {
+                root.refreshKnowledgeDefinitions()
+                root.refreshKnowledgeDatabaseInfo()
+            }
+        }
+
+        function onDatabaseBackupReady(requestId, path, error) {
+            if (requestId !== root._knowledgeBackupRequest)
+                return
+            root._knowledgeBackupRequest = -1
+            root.knowledgeBackupRunning = false
+            if (error) {
+                root.knowledgeBackupStatus = "[!] Backup failed: " + error
+            } else {
+                root.knowledgeBackupStatus = "Backup created: " + path
+                root.refreshKnowledgeDatabaseInfo()
+            }
+        }
     }
 
     // Close on Escape
@@ -1000,12 +1162,12 @@ Window {
             // hence `gridSpan - columns` in both directions.
             Q.Slider {
                 objectName: "iconSizeGrid"
-                readonly property int gridSpan: 14   // minColumns 2 + maxColumns 12
+                readonly property int gridSpan: 22   // minColumns 2 + maxColumns 20
 
                 Layout.fillWidth: true
                 label: "Grid view"
                 from: 2
-                to: 12
+                to: 20
                 stepSize: 1
                 value: gridSpan - (sessionState.gridColumns > 0 ? sessionState.gridColumns : 7)
                 onMoved: (value) => sessionState.gridColumns = gridSpan - Math.round(value)
@@ -1350,6 +1512,218 @@ Window {
     }
 
     Component {
+        id: knowledgePageComponent
+
+        ColumnLayout {
+            width: pageLoader.width
+            spacing: 6
+
+            Text {
+                text: "Behavior"
+                color: Theme.accent
+                font.pointSize: Theme.fontSmall
+                font.bold: true
+                Layout.bottomMargin: 4
+            }
+
+            Q.Toggle {
+                objectName: "knowledgeReduceMotion"
+                Layout.fillWidth: true
+                label: "Reduce motion"
+                checked: root.draftReduceMotion
+                onToggled: (value) => {
+                    root.draftReduceMotion = value
+                    root.applySettingsNow()
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: "Keeps fades but drops travel and scaling in the inspector, page editor and tag chips."
+                color: Theme.subtext
+                font.pointSize: Theme.fontSmall
+                wrapMode: Text.WordWrap
+                Layout.bottomMargin: 4
+            }
+
+            Q.Slider {
+                objectName: "knowledgePageAutosave"
+                Layout.fillWidth: true
+                label: "Page autosave (ms)"
+                from: 200
+                to: 3000
+                stepSize: 50
+                showValue: true
+                value: root.draftPageAutosaveMs
+                onMoved: (value) => {
+                    root.draftPageAutosaveMs = Math.round(value)
+                    root.queueSettingsApply()
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: "Delay after the last keystroke before a page is saved (0.2–3.0 s)."
+                color: Theme.subtext
+                font.pointSize: Theme.fontSmall
+                wrapMode: Text.WordWrap
+                Layout.bottomMargin: 4
+            }
+
+            Q.Dropdown {
+                objectName: "knowledgeInspectorLayout"
+                Layout.fillWidth: true
+                label: "Default inspector layout"
+                model: root.inspectorLayoutLabels
+                currentIndex: root.optionIndex(root.inspectorLayoutValues, root.draftInspectorDefaultLayout, 0)
+                onSelected: (index, _) => {
+                    root.draftInspectorDefaultLayout = root.inspectorLayoutValues[index]
+                    root.applySettingsNow()
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: "Auto docks the inspector when it fits and floats it when the window is narrow. Ctrl+Shift+I still pins a layout for the session."
+                color: Theme.subtext
+                font.pointSize: Theme.fontSmall
+                wrapMode: Text.WordWrap
+                Layout.bottomMargin: 8
+            }
+
+            Text {
+                text: "Views"
+                color: Theme.accent
+                font.pointSize: Theme.fontSmall
+                font.bold: true
+                Layout.bottomMargin: 4
+            }
+
+            Q.Dropdown {
+                objectName: "knowledgeBoardGroup"
+                Layout.fillWidth: true
+                label: "Board group-by property"
+                model: root.boardGroupLabels
+                currentIndex: Math.max(0, root.boardGroupValues.indexOf(root.draftBoardGroupProperty))
+                onSelected: (index, _) => {
+                    root.draftBoardGroupProperty = root.boardGroupValues[index]
+                    root.applySettingsNow()
+                }
+            }
+
+            Q.Dropdown {
+                objectName: "knowledgeCalendarDate"
+                Layout.fillWidth: true
+                label: "Calendar date property"
+                model: root.calendarDateLabels
+                currentIndex: Math.max(0, root.calendarDateValues.indexOf(root.draftCalendarDateProperty))
+                onSelected: (index, _) => {
+                    root.draftCalendarDateProperty = root.calendarDateValues[index]
+                    root.applySettingsNow()
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                visible: root.knowledgeDefinitionsFailed
+                text: "Property lists are unavailable while the knowledge database is closed."
+                color: Theme.subtext
+                font.pointSize: Theme.fontSmall
+                wrapMode: Text.WordWrap
+                Layout.bottomMargin: 4
+            }
+
+            Text {
+                text: "Database"
+                color: Theme.accent
+                font.pointSize: Theme.fontSmall
+                font.bold: true
+                Layout.topMargin: 12
+                Layout.bottomMargin: 4
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+
+                Text {
+                    Layout.preferredWidth: 72
+                    text: "Path"
+                    color: Theme.subtext
+                    font.pointSize: Theme.fontSmall
+                }
+
+                TextEdit {
+                    objectName: "knowledgeDatabasePath"
+                    Layout.fillWidth: true
+                    text: root.knowledgeDatabaseInfo.path || "—"
+                    readOnly: true
+                    selectByMouse: true
+                    wrapMode: TextEdit.WrapAnywhere
+                    color: Theme.text
+                    selectionColor: Theme.selection
+                    font.pointSize: Theme.fontSmall
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: qsTr("Knowledge database path: %1").arg(text)
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+
+                Text {
+                    Layout.preferredWidth: 72
+                    text: "Size"
+                    color: Theme.subtext
+                    font.pointSize: Theme.fontSmall
+                }
+
+                Text {
+                    objectName: "knowledgeDatabaseSize"
+                    Layout.fillWidth: true
+                    text: root.knowledgeDatabaseInfo.path
+                        ? root.formatDatabaseSize(root.knowledgeDatabaseInfo.size) : "—"
+                    color: Theme.text
+                    font.pointSize: Theme.fontSmall
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 4
+                spacing: 12
+
+                Q.Button {
+                    objectName: "knowledgeOpenFolder"
+                    Layout.fillWidth: true
+                    text: "Open knowledge folder"
+                    variant: "ghost"
+                    onClicked: root.openKnowledgeFolder()
+                }
+
+                Q.Button {
+                    objectName: "knowledgeBackupNow"
+                    Layout.fillWidth: true
+                    text: root.knowledgeBackupRunning ? "Backing up…" : "Back up now"
+                    enabled: !root.knowledgeBackupRunning && root.knowledgeDatabaseInfo.path !== undefined
+                    onClicked: root.backupKnowledgeNow()
+                }
+            }
+
+            Text {
+                objectName: "knowledgeBackupStatus"
+                Layout.fillWidth: true
+                visible: text !== ""
+                text: root.knowledgeBackupStatus
+                color: text.indexOf("[!]") === 0 ? Theme.error : Theme.subtext
+                font.pointSize: Theme.fontSmall
+                wrapMode: Text.WordWrap
+            }
+        }
+    }
+
+    Component {
         id: toolsPageComponent
 
         ColumnLayout {
@@ -1676,8 +2050,10 @@ Window {
                                             : root.currentSectionIndex === 2
                                                 ? motionPageComponent
                                                 : root.currentSectionIndex === 3
-                                                    ? toolsPageComponent
-                                                    : aboutPageComponent
+                                                    ? knowledgePageComponent
+                                                    : root.currentSectionIndex === 4
+                                                        ? toolsPageComponent
+                                                        : aboutPageComponent
                                 }
                             }
                         }

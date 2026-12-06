@@ -6,6 +6,7 @@ import QtQuick.Shapes
 import QtQuick.Window
 import HyprFM
 import "components" as Components
+import "knowledge" as Knowledge
 import Quill as Q
 
 ApplicationWindow {
@@ -1123,6 +1124,14 @@ ApplicationWindow {
     }
 
     function updateSelectionStatus() {
+        if (root.fileSelectionHidden) {
+            cancelSelectedSizeRequest()
+            currentSelectedCount = 0
+            currentSelectedSize = ""
+            currentSelectedSizePending = false
+            return
+        }
+
         var subView = activeSubView()
 
         if (!subView || !subView.selectedIndices) {
@@ -1171,8 +1180,13 @@ ApplicationWindow {
     }
 
     // ── Helper: collect selected file paths from active view ─────────────────
-    function getSelectedPaths(pane) {
+    // The raw accessors ignore fileSelectionHidden: the inspector and page
+    // editor still describe the selection the user made before an overlay
+    // covered it. Destructive actions must keep using the gated versions, so
+    // Delete can never act on a selection the user cannot see.
+    function rawSelectedPaths(pane) {
         var paths = []
+
         var targetPane = pane || activePane
         var view = fileViewForPane(targetPane)
         if (!view) return paths
@@ -1190,8 +1204,9 @@ ApplicationWindow {
         return paths
     }
 
-    function getSelectedItems(pane) {
+    function rawSelectedItems(pane) {
         var items = []
+
         var targetPane = pane || activePane
         var view = fileViewForPane(targetPane)
         if (!view) return items
@@ -1209,6 +1224,18 @@ ApplicationWindow {
                 items.push({ path: fp, isDir: isDirectoryFromModel(model, row) })
         }
         return items
+    }
+
+    function getSelectedPaths(pane) {
+        if (root.fileSelectionHidden)
+            return []
+        return root.rawSelectedPaths(pane)
+    }
+
+    function getSelectedItems(pane) {
+        if (root.fileSelectionHidden)
+            return []
+        return root.rawSelectedItems(pane)
     }
 
     function currentOrSelectedDirectoryPath() {
@@ -1674,7 +1701,14 @@ ApplicationWindow {
                         fsModel.refresh()
                         splitFsModel.refresh()
                     } else {
-                        undoManager.rename(renameTargetPath, name)
+                        // A successful in-app rename moves the knowledge row
+                        // with the file (old path -> new path). External moves
+                        // are not relinked; see docs/knowledge-layer.md.
+                        if (undoManager.rename(renameTargetPath, name)
+                                && root.isLocalPath(renameTargetPath)
+                                && typeof knowledge !== "undefined" && knowledge
+                                && typeof knowledge.relinkFile === "function")
+                            knowledge.relinkFile(renameTargetPath, targetPath)
                     }
                     renameCloseAnim.start()
                 }
@@ -3342,9 +3376,7 @@ ApplicationWindow {
                         root.saveCurrentSplit()
                 }
 
-                onViewModeRequested: (mode) => {
-                    if (tabModel.activeTab) tabModel.activeTab.viewMode = mode
-                }
+                onViewModeRequested: (mode) => root.setFileViewMode(mode)
 
                 onSortRequested: (column, ascending) => root.applySortChange(column, ascending)
             }
@@ -3446,6 +3478,358 @@ ApplicationWindow {
     // ── Keyboard Shortcuts ──────────────────────────────────────────────────
 
     // Tab management
+    // ── Knowledge inspector (Ctrl+I; Ctrl+Shift+I dock/overlay) ─────────────
+    property bool inspectorOpen: false
+    property bool inspectorCreated: false
+    // "" = use the configured default; Ctrl+Shift+I pins "dock" or "overlay"
+    // for the session.
+    property string inspectorLayoutOverride: ""
+    property int inspectorWidth: (typeof sessionState !== "undefined" && sessionState
+        && sessionState.inspectorWidth > 0)
+        ? sessionState.inspectorWidth : Math.round(320 * Theme.uiScale)
+    // Automatic mode floats the inspector when docking it would leave the file
+    // view too narrow. (A bare window-width rule can't fire: minimumWidth is
+    // 760 and the compositor enforces it.)
+    readonly property int inspectorMinViewWidth: Math.round(400 * Theme.uiScale)
+    readonly property bool inspectorNarrow: width - (sidebarVisible ? sidebarWidth : 0) - inspectorWidth < inspectorMinViewWidth
+    readonly property string inspectorConfiguredLayout: (typeof config !== "undefined" && config)
+        ? config.inspectorDefaultLayout : "auto"
+    readonly property string inspectorEffectiveLayout: inspectorLayoutOverride !== ""
+        ? inspectorLayoutOverride : inspectorConfiguredLayout
+    readonly property bool inspectorOverlay: inspectorEffectiveLayout === "overlay"
+        || (inspectorEffectiveLayout === "auto" && inspectorNarrow)
+    readonly property var inspectorPaths: inspectorOpen ? inspectorSelectionPaths() : []
+    readonly property string inspectorReadOnlyReason: inspectorOpen ? inspectorReadOnlyReasonFor(inspectorPaths) : ""
+    readonly property var inspector: inspectorLoader.item
+
+    function inspectorSelectionPaths() {
+        if (root.knowledgeOverlayActive) {
+            const focused = root.knowledgeFocusedPath()
+            return focused ? [focused] : []
+        }
+        var items = root.rawSelectedItems(root.activePane)
+        if (items.length > 0)
+            return items.map(function(item) { return item.path })
+        var path = root.selectedOrCurrentPropertiesPath()
+        return path ? [path] : []
+    }
+
+    // The UI gate; the service has its own read-only path guard as well.
+    function inspectorReadOnlyReasonFor(paths) {
+        if (typeof picker !== "undefined" && picker)
+            return qsTr("knowledge can't be edited from the file picker")
+        var where = [root.panePath(root.activePane)].concat(paths || [])
+        for (var i = 0; i < where.length; ++i) {
+            if (String(where[i]).indexOf(root.unifiedTrashPath) === 0)
+                return qsTr("knowledge isn't stored for items in the trash")
+            if (where[i] && !root.isLocalPath(where[i]))
+                return qsTr("knowledge isn't stored for remote locations")
+        }
+        return ""
+    }
+
+    function setInspectorOpen(open) {
+        if (open) {
+            root.inspectorCreated = true
+            root.inspectorOpen = true
+            Qt.callLater(function() { if (root.inspector) root.inspector.focusFirst() })
+        } else {
+            root.inspectorOpen = false
+            root.scheduleActivePaneFocus()
+        }
+    }
+
+    Shortcut {
+        sequence: config.shortcutMap["toggle_inspector"] || "Ctrl+I"
+        onActivated: root.setInspectorOpen(!root.inspectorOpen)
+    }
+    Shortcut {
+        sequence: config.shortcutMap["inspector_dock"] || "Ctrl+Shift+I"
+        onActivated: {
+            root.inspectorLayoutOverride = root.inspectorOverlay ? "dock" : "overlay"
+            if (!root.inspectorOpen)
+                root.setInspectorOpen(true)
+        }
+    }
+
+    // ── Knowledge views (Task 8): Ctrl+4 board, Ctrl+5 calendar, Ctrl+6 gallery
+    // The shared knowledgeQuery model carries the view type; FileViewContainer
+    // shows the matching view over the file views. Entering from the file
+    // view scopes the query to the active folder (and below); a saved view
+    // that set its own query keeps it. The same key again, or Ctrl+1/2/3,
+    // goes back to the file view.
+    readonly property var knowledgeQueryModel: typeof knowledgeQuery !== "undefined" ? knowledgeQuery : null
+    readonly property bool knowledgeOverlayActive: root.knowledgeViewActive
+        || (root.knowledgeQueryModel
+            && ["board", "calendar", "gallery"].indexOf(root.knowledgeQueryModel.viewType) >= 0)
+    // Any full-surface overlay that hides the file selection: destructive
+    // shortcuts must not act on a selection the user cannot see (I3).
+    readonly property bool fileSelectionHidden: root.knowledgeOverlayActive
+        || (root.pageEditorOpen && root.pageEditorOverlay)
+        || (root.inspectorOpen && root.inspectorOverlay)
+    // Opening or closing an overlay changes whether the selection may be
+    // acted on, so the status bar must follow those transitions too.
+    onFileSelectionHiddenChanged: root.updateSelectionStatus()
+
+    // The knowledge view covering the active pane (board / calendar / gallery /
+    // list), or null. Its focusedPath is what Ctrl+I and Ctrl+Shift+P target.
+    function activeKnowledgeView() {
+        const pane = root.activeFileView()
+        if (pane && pane.knowledgeActive && pane.knowledgeViewItem)
+            return pane.knowledgeViewItem
+        return null
+    }
+    function knowledgeFocusedPath() {
+        const view = root.activeKnowledgeView()
+        return view && typeof view.focusedPath === "string" ? view.focusedPath : ""
+    }
+    property bool knowledgeFolderScoped: false
+    readonly property string knowledgeFolder: root.panePath(root.activePane)
+
+    // Scoped to the canonical folder: rows are keyed by the resolved path, so
+    // a folder opened through a symlink must be resolved the same way.
+    function knowledgeFolderQuery(path) {
+        let folder = String(path || "")
+        if (root.isLocalPath(folder) && typeof knowledge !== "undefined" && knowledge
+                && typeof knowledge.pathKeyFor === "function")
+            folder = knowledge.pathKeyFor(folder) || folder
+        folder = folder.replace(/\/+$/, "")
+        return { version: 1, all: [{ field: "path", op: "prefix", value: folder + "/" }] }
+    }
+    // Ctrl+1/2/3 and the toolbar: always land in a file view, even when the
+    // tab already has that mode (then viewModeChanged never fires).
+    function setFileViewMode(mode) {
+        const m = root.knowledgeQueryModel
+        root.knowledgeViewActive = false
+        if (m && m.viewType !== "list")
+            m.viewType = "list"
+        if (tabModel.activeTab)
+            tabModel.activeTab.viewMode = mode
+        root.scheduleActivePaneFocus()
+    }
+    function setKnowledgeView(type) {
+        const m = root.knowledgeQueryModel
+        if (!m)
+            return
+        if (m.viewType === type) {
+            m.viewType = "list"
+        } else {
+            if (m.viewType !== "board" && m.viewType !== "calendar" && m.viewType !== "gallery") {
+                m.query = root.knowledgeFolderQuery(root.knowledgeFolder)
+                root.knowledgeFolderScoped = true
+            }
+            m.viewType = type
+            m.refresh()
+            root.clearFileSelectionForKnowledgeView()
+        }
+        root.scheduleActivePaneFocus()
+        Qt.callLater(function() {
+            const pane = root.activeFileView()
+            if (pane && pane.knowledgeActive && pane.knowledgeViewItem)
+                pane.knowledgeViewItem.forceActiveFocus()
+        })
+    }
+    onKnowledgeFolderChanged: {
+        const m = root.knowledgeQueryModel
+        if (!m || !root.knowledgeFolderScoped)
+            return
+        if (m.viewType !== "list") {
+            m.query = root.knowledgeFolderQuery(root.knowledgeFolder)
+            m.refresh()
+        } else if (root.knowledgeViewActive) {
+            // A folder-triggered list (Filter Apply) is scoped to the folder it
+            // was opened in. Like a folder-scoped saved view, it no longer
+            // applies after navigation, so close it instead of showing stale
+            // rows over the new folder.
+            root.knowledgeFolderScoped = false
+            root.deactivateKnowledgeListView()
+        }
+    }
+
+    Shortcut {
+        sequence: config.shortcutMap["knowledge_board"] || "Ctrl+4"
+        onActivated: root.setKnowledgeView("board")
+    }
+    Shortcut {
+        sequence: config.shortcutMap["knowledge_calendar"] || "Ctrl+5"
+        onActivated: root.setKnowledgeView("calendar")
+    }
+    Shortcut {
+        sequence: config.shortcutMap["knowledge_gallery"] || "Ctrl+6"
+        onActivated: root.setKnowledgeView("gallery")
+    }
+    // Ctrl+1/2/3 (or the toolbar) picking a file view leaves the knowledge view.
+    Connections {
+        target: tabModel.activeTab
+        ignoreUnknownSignals: true
+        function onViewModeChanged() {
+            if (root.knowledgeQueryModel && root.knowledgeQueryModel.viewType !== "list")
+                root.knowledgeQueryModel.viewType = "list"
+        }
+    }
+    // Space in a knowledge view previews in that view's order.
+    Connections {
+        target: root.activeFileView()
+        ignoreUnknownSignals: true
+        function onKnowledgePreviewRequested(path, orderedPaths) {
+            root.showQuickPreview(path)
+            if (root.quickPreview)
+                root.quickPreview.directoryFiles = orderedPaths
+        }
+        // One click pre-creates the property through the inspector's define flow.
+        function onKnowledgePropertyRequested(key, valueType) {
+            root.setInspectorOpen(true)
+            Qt.callLater(function() {
+                const pane = root.inspector
+                if (!pane)
+                    return
+                if (valueType === "enum" && typeof pane.createStatusProperty === "function")
+                    pane.createStatusProperty()
+                else if (valueType === "date" && typeof pane.createDateProperty === "function")
+                    pane.createDateProperty(key)
+            })
+        }
+    }
+
+    // ── Knowledge list (Task 7c, R30): a list-type saved view ──────────────
+    // knowledgeQuery's default viewType is "list", so the list only covers the
+    // file views while this flag is on. The saved-views bar turns it on;
+    // Ctrl+1/2/3 and both toolbars (setFileViewMode) turn it off, and so does
+    // switching to board / calendar / gallery, so their same-key toggle still
+    // lands in the file view.
+    property bool knowledgeViewActive: false
+    function clearFileSelectionForKnowledgeView() {
+        const fileSelection = root.activeSubView()
+        if (fileSelection && typeof fileSelection.clearSelection === "function")
+            fileSelection.clearSelection()
+        root.updateSelectionStatus()
+    }
+    function activateKnowledgeListView() {
+        const m = root.knowledgeQueryModel
+        if (!m)
+            return
+        if (m.viewType !== "list")
+            m.viewType = "list"
+        root.knowledgeViewActive = true
+        root.clearFileSelectionForKnowledgeView()
+        root.scheduleActivePaneFocus()
+        Qt.callLater(function() {
+            const pane = root.activeFileView()
+            if (pane && pane.knowledgeActive && pane.knowledgeViewItem)
+                pane.knowledgeViewItem.forceActiveFocus()
+        })
+    }
+    function deactivateKnowledgeListView() {
+        if (!root.knowledgeViewActive)
+            return
+        root.knowledgeViewActive = false
+        root.scheduleActivePaneFocus()
+    }
+    // A saved view was picked in the bar: show exactly what its chip says.
+    // List views need knowledgeViewActive on top of viewType "list" (the
+    // query's default); board / calendar / gallery cover the file views by
+    // viewType alone, so the flag must be off for their same-key toggle.
+    function activateSavedView(view) {
+        const m = root.knowledgeQueryModel
+        if (!view || !m) {
+            if (typeof toast !== "undefined")
+                toast.show(qsTr("That saved view can't be shown: the knowledge store is unavailable."), "error")
+            return
+        }
+        const viewType = view.view_type || "list"
+        m.query = view.query || ({})
+        m.viewType = viewType
+        m.refresh()
+        if (viewType === "list") {
+            root.activateKnowledgeListView()
+            return
+        }
+        root.knowledgeViewActive = false
+        root.clearFileSelectionForKnowledgeView()
+        root.scheduleActivePaneFocus()
+        Qt.callLater(function() {
+            const pane = root.activeFileView()
+            if (pane && pane.knowledgeActive && pane.knowledgeViewItem)
+                pane.knowledgeViewItem.forceActiveFocus()
+        })
+    }
+    // The bar's folder-scoped view stopped applying (the pane moved): back to
+    // the plain file view.
+    function deactivateSavedKnowledgeView() {
+        root.deactivateKnowledgeListView()
+        const m = root.knowledgeQueryModel
+        if (m && m.viewType !== "list")
+            m.viewType = "list"
+        root.scheduleActivePaneFocus()
+    }
+    Connections {
+        target: root.knowledgeQueryModel
+        ignoreUnknownSignals: true
+        function onViewTypeChanged() {
+            if (root.knowledgeQueryModel.viewType !== "list")
+                root.knowledgeViewActive = false
+        }
+    }
+
+    // ── Page editor (Ctrl+Shift+P; Ctrl+Shift+M inside cycles Edit/Preview/Split)
+    // Wide windows: the editor takes the inspector dock's place at half the
+    // window. Narrow: a full overlay. Esc closes and focus returns to the file.
+    property bool pageEditorOpen: false
+    property bool pageEditorCreated: false
+    property string pageEditorPath: ""
+    property string pageEditorReadOnlyReason: ""
+    property var pageEditorLinkCandidates: []
+    readonly property int pageEditorWidth: Math.round(root.width * 0.5)
+    readonly property bool pageEditorOverlay: width - (sidebarVisible ? sidebarWidth : 0) - pageEditorWidth < inspectorMinViewWidth
+    readonly property bool pageEditorDocked: pageEditorOpen && !pageEditorOverlay
+    readonly property var pageEditor: pageEditorLoader.item
+
+    function pageTargetPath() {
+        if (root.knowledgeOverlayActive) {
+            const focused = root.knowledgeFocusedPath()
+            if (focused)
+                return focused
+            return ""
+        }
+        var items = root.rawSelectedItems(root.activePane)
+        if (items.length === 1)
+            return items[0].path
+        return root.selectedOrCurrentPropertiesPath() || ""
+    }
+
+    function openPageEditor(path) {
+        if (!path)
+            return
+        var folder = String(path).substring(0, String(path).lastIndexOf("/"))
+        root.pageEditorLinkCandidates = folder === root.panePath(root.activePane)
+            ? root.getDirectoryFiles().map(function(p) { return p.split("/").pop() })
+            : []
+        root.pageEditorReadOnlyReason = root.inspectorReadOnlyReasonFor([path])
+        root.pageEditorPath = path
+        root.pageEditorCreated = true
+        root.pageEditorOpen = true
+        Qt.callLater(function() { if (root.pageEditor) root.pageEditor.focusEditor() })
+    }
+
+    function closePageEditor() {
+        if (!root.pageEditorOpen)
+            return
+        var path = root.pageEditorPath
+        root.pageEditorOpen = false
+        root.focusPathInPane(root.activePane, path, false)
+        root.scheduleActivePaneFocus()
+    }
+
+    Shortcut {
+        sequence: config.shortcutMap["page_editor"] || "Ctrl+Shift+P"
+        onActivated: {
+            if (root.pageEditorOpen && root.pageEditor && root.pageEditor.activeFocus)
+                root.pageEditor.requestClose()
+            else
+                root.openPageEditor(root.pageTargetPath())
+        }
+    }
+
     Shortcut {
         sequence: config.shortcutMap["new_tab"]
         onActivated: tabModel.addTab()
@@ -3634,17 +4018,17 @@ ApplicationWindow {
     // View mode switching
     Shortcut {
         sequence: config.shortcutMap["grid_view"]
-        onActivated: { if (tabModel.activeTab) tabModel.activeTab.viewMode = "grid" }
+        onActivated: root.setFileViewMode("grid")
     }
 
     Shortcut {
         sequence: config.shortcutMap["miller_view"]
-        onActivated: { if (tabModel.activeTab) tabModel.activeTab.viewMode = "miller" }
+        onActivated: root.setFileViewMode("miller")
     }
 
     Shortcut {
         sequence: config.shortcutMap["detailed_view"]
-        onActivated: { if (tabModel.activeTab) tabModel.activeTab.viewMode = "detailed" }
+        onActivated: root.setFileViewMode("detailed")
     }
 
     // File operations
@@ -4220,9 +4604,7 @@ ApplicationWindow {
                 searchSizeFilter: root.searchProxyForPane(activePane).sizeFilter
                 filterPanelOpen: root.paneFilterPanelOpen(activePane)
                 currentViewMode: tabModel.activeTab ? tabModel.activeTab.viewMode : "grid"
-                onViewModeRequested: (mode) => {
-                    if (tabModel.activeTab) tabModel.activeTab.viewMode = mode
-                }
+                onViewModeRequested: (mode) => root.setFileViewMode(mode)
                 onSidebarToggleRequested: root.toggleSidebar()
                 onBackRequested: root.goActivePaneBack()
                 onForwardRequested: root.goActivePaneForward()
@@ -4387,6 +4769,7 @@ ApplicationWindow {
                                     ? "" : root.paneBaseModel("primary").loadError
                                 viewMode: tabModel.activeTab ? tabModel.activeTab.viewMode : "grid"
                                 currentPath: root.panePath("primary")
+                                knowledgeListActive: root.knowledgeViewActive
 
                                 onInteractionStarted: root.setActivePane("primary")
                                 onFileActivated: (filePath, isDirectory) => root.handlePaneFileActivated("primary", filePath, isDirectory)
@@ -4485,6 +4868,7 @@ ApplicationWindow {
                                         ? "" : root.paneBaseModel("secondary").loadError
                                     viewMode: tabModel.activeTab ? tabModel.activeTab.viewMode : "grid"
                                     currentPath: root.panePath("secondary")
+                                    knowledgeListActive: root.knowledgeViewActive
 
                                     onInteractionStarted: root.setActivePane("secondary")
                                     onFileActivated: (filePath, isDirectory) => root.handlePaneFileActivated("secondary", filePath, isDirectory)
@@ -4576,6 +4960,131 @@ ApplicationWindow {
                 }
             }
         }
+
+        // Inspector dock; in overlay mode the pane floats over the content.
+        Item {
+            id: inspectorDock
+            objectName: "inspectorDock"
+            Layout.fillHeight: true
+            Layout.preferredWidth: root.inspectorOpen && !root.inspectorOverlay && !root.pageEditorDocked ? root.inspectorWidth : 0
+            visible: Layout.preferredWidth > 0
+        }
+
+        // Page editor dock: replaces the inspector dock while a page is open.
+        Item {
+            id: pageEditorDock
+            objectName: "pageEditorDock"
+            Layout.fillHeight: true
+            Layout.preferredWidth: root.pageEditorDocked ? root.pageEditorWidth : 0
+            visible: Layout.preferredWidth > 0
+        }
+    }
+
+    Loader {
+        id: pageEditorLoader
+        active: root.pageEditorCreated
+        visible: root.pageEditorOpen
+        parent: root.pageEditorOverlay ? root.contentItem : pageEditorDock
+        anchors.fill: parent
+        z: root.pageEditorOverlay ? 70 : 0
+        sourceComponent: Knowledge.PageEditor {
+            service: typeof knowledge !== "undefined" ? knowledge : null
+            path: root.pageEditorPath
+            readOnly: root.pageEditorReadOnlyReason !== ""
+            readOnlyReason: root.pageEditorReadOnlyReason
+            linkCandidates: root.pageEditorLinkCandidates
+            onCloseRequested: root.closePageEditor()
+            onFileLinkActivated: (path) => root.focusPathInPane(root.activePane, path, true)
+        }
+    }
+
+    Loader {
+        id: inspectorLoader
+        active: root.inspectorCreated
+        parent: root.inspectorOverlay ? root.contentItem : inspectorDock
+        x: root.inspectorOverlay ? parent.width - width : 0
+        y: 0
+        z: root.inspectorOverlay ? 60 : 0
+        width: root.inspectorOverlay ? Math.min(root.inspectorWidth, parent.width - 48) : parent.width
+        height: parent.height
+        sourceComponent: Knowledge.KnowledgeFilePane {
+            service: typeof knowledge !== "undefined" ? knowledge : null
+            paths: root.inspectorPaths
+            readOnly: root.inspectorReadOnlyReason !== ""
+            readOnlyReason: root.inspectorReadOnlyReason
+            shown: root.inspectorOpen
+            overlay: root.inspectorOverlay
+            handleOnLeft: config.sidebarPosition !== "right" || root.inspectorOverlay
+            onDismissRequested: {
+                if (root.inspectorOverlay)
+                    root.inspectorOpen = false
+                root.scheduleActivePaneFocus()
+            }
+            onOpenPageRequested: (path) => root.openPageEditor(path)
+            onWidthDragged: (delta) => root.inspectorWidth = Math.max(Math.round(240 * Theme.uiScale),
+                Math.min(Math.round(root.width * 0.5), root.inspectorWidth - delta))
+            onWidthDragFinished: {
+                if (typeof sessionState !== "undefined" && sessionState)
+                    sessionState.inspectorWidth = root.inspectorWidth
+            }
+        }
+    }
+
+    // ── Saved knowledge views (Task 7b) ─────────────────────────────────────
+    // This stays directly after the inspector wiring as one isolated block.
+    // The top margin reserves a real row beneath the breadcrumb without
+    // changing the existing main layout tree.
+    Knowledge.SavedViewsBar {
+        id: savedViewsBar
+        objectName: "savedViewsBar"
+        x: toolbar.mapToItem(root.contentItem, 0, 0).x
+        y: toolbar.mapToItem(root.contentItem, 0, toolbar.height).y
+        width: toolbar.width
+        height: implicitHeight
+        z: 8
+        viewsModel: typeof savedViews !== "undefined" ? savedViews : null
+        queryModel: typeof knowledgeQuery !== "undefined" ? knowledgeQuery : null
+        service: typeof knowledge !== "undefined" ? knowledge : null
+        currentPath: root.panePath(root.activePane)
+        currentViewType: typeof knowledgeQuery !== "undefined" && knowledgeQuery
+            ? knowledgeQuery.viewType : "list"
+        onViewActivated: (view) => root.activateSavedView(view)
+        onViewCleared: root.deactivateSavedKnowledgeView()
+    }
+    Binding {
+        contentArea.Layout.topMargin: savedViewsBar.visible ? savedViewsBar.implicitHeight : 0
+    }
+    Connections {
+        target: toolbar.filterPanel
+        ignoreUnknownSignals: true
+        function onPropertyFilterChanged(clause) {
+            if (clause.action === "saveAsView") {
+                savedViewsBar.openSaveAs()
+                return
+            }
+            if (typeof knowledgeQuery === "undefined")
+                return
+            const current = savedViewsBar.currentQuery || {}
+            const clauses = Array.isArray(current.all) ? current.all.slice()
+                : Object.keys(current).some((key) => key !== "version") ? [current] : []
+            clauses.push(clause)
+            savedViewsBar.currentQuery = { version: 1, all: clauses }
+            knowledgeQuery.query = savedViewsBar.queryForCurrentScope()
+            knowledgeQuery.refresh()
+            // queryForCurrentScope prefixes the folder when the bar's scope is
+            // "This folder"; remember that so navigation can retire the list.
+            root.knowledgeFolderScoped = savedViewsBar.scopeChoice === "folder"
+            if (typeof savedViews !== "undefined" && savedViews)
+                savedViews.modified = true
+            // A filter applied from the file view would otherwise change only
+            // the hidden query model. Show the matching list so the result is
+            // visible, and say so if the list cannot open.
+            if (!root.knowledgeOverlayActive) {
+                root.activateKnowledgeListView()
+                if (!root.knowledgeViewActive)
+                    toast.show(qsTr("Filter applied, but the knowledge list could not open."), "error")
+            }
+        }
     }
 
     Item {
@@ -4609,6 +5118,11 @@ ApplicationWindow {
             QuickPreview {
                 id: quickPreviewItem
                 objectName: "quickPreview"
+                onInspectorRequested: (path) => {
+                    quickPreviewItem.active = false
+                    root.focusPathInPane(root.activePane, path, true)
+                    root.setInspectorOpen(true)
+                }
                 onOpenRequested: (path, isDirectory) => {
                     if (isDirectory) {
                         root.navigateActivePaneTo(path)

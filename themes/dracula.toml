@@ -12,9 +12,31 @@ success = "#50fa7b"
 warning = "#f1fa8c"
 error = "#ff5555"
 
+# knowledge layer: optional roles; omitted keys derive in Theme.qml
+# tag_fill / tag_text are optional overrides; leaving them unset lets the
+# eight [labels] slot colours tint each chip.
+rating = "#bd93f9"
+focus_ring = "#bd93f9"
+selection = "#554a70"
+calendar_today = "#bd93f9"
+calendar_weekend = "#21222c"
+board_column = "#21222c"
+board_card = "#44475a"
+editor_bg = "#282a36"
+code_bg = "#21222c"
+link = "#bd93f9"
+
 [terminal]
 # ANSI colours 0-15 of the built-in terminal, from the Dracula scheme.
 palette = [
     "#21222c", "#ff5555", "#50fa7b", "#f1fa8c", "#bd93f9", "#ff79c6", "#8be9fd", "#f8f8f2",
     "#6272a4", "#ff6e6e", "#69ff94", "#ffffa5", "#d6acff", "#ff92df", "#a4ffff", "#ffffff",
+]
+
+[labels]
+# Eight tag/status slot colours: ANSI 1-6 then bright 9-10.
+# All eight or none, like the terminal palette.
+palette = [
+    "#ff5555", "#50fa7b", "#f1fa8c", "#bd93f9",
+    "#ff79c6", "#8be9fd", "#ff6e6e", "#69ff94",
 ]

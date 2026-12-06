@@ -12,9 +12,31 @@ success = "#a9dc76"
 warning = "#ffd866"
 error = "#ff6188"
 
+# knowledge layer: optional roles; omitted keys derive in Theme.qml
+# tag_fill / tag_text are optional overrides; leaving them unset lets the
+# eight [labels] slot colours tint each chip.
+rating = "#ff6188"
+focus_ring = "#ff6188"
+selection = "#6c3a49"
+calendar_today = "#ff6188"
+calendar_weekend = "#221f22"
+board_column = "#221f22"
+board_card = "#403e41"
+editor_bg = "#2d2a2e"
+code_bg = "#221f22"
+link = "#ff6188"
+
 [terminal]
 # ANSI colours 0-15 of the built-in terminal, from the Monokai Pro scheme.
 palette = [
     "#2d2a2e", "#ff6188", "#a9dc76", "#ffd866", "#fc9867", "#ab9df2", "#78dce8", "#fcfcfa",
     "#727072", "#ff6188", "#a9dc76", "#ffd866", "#fc9867", "#ab9df2", "#78dce8", "#fcfcfa",
+]
+
+[labels]
+# Eight tag/status slot colours: ANSI 1-6 then bright 9-10.
+# All eight or none, like the terminal palette.
+palette = [
+    "#ff6188", "#a9dc76", "#ffd866", "#fc9867",
+    "#ab9df2", "#78dce8", "#ff6188", "#a9dc76",
 ]

@@ -42,16 +42,20 @@
 #include "services/clipboardmanager.h"
 #include "services/draghelper.h"
 #include "models/filesystemmodel.h"
+#include "models/knowledgequerymodel.h"
 #include "models/tablistmodel.h"
 #include "models/bookmarkmodel.h"
 #include "models/devicemodel.h"
 #include "models/recentfilesmodel.h"
+#include "models/savedviewsmodel.h"
 #include "models/searchresultsmodel.h"
 #include "models/searchproxymodel.h"
 #include "services/searchservice.h"
 #include "services/undomanager.h"
 #include "services/previewservice.h"
 #include "services/metadataextractor.h"
+#include "services/knowledgeservice.h"
+#include "models/knowledgequerymodel.h"
 #include "services/diskusageservice.h"
 #include "services/remoteaccessservice.h"
 #include "services/rcloneservice.h"
@@ -924,6 +928,7 @@ int main(int argc, char *argv[])
 
     PreviewService *previewService = new PreviewService(&app);
     MetadataExtractor *metadataExtractor = new MetadataExtractor(&app);
+    KnowledgeService *knowledge = new KnowledgeService(&app);
     previewService->setMetadataExtractor(metadataExtractor);
     DiskUsageService *diskUsageService = new DiskUsageService(&app);
     RemoteAccessService *remoteAccessService = new RemoteAccessService(&app);
@@ -1008,6 +1013,10 @@ int main(int argc, char *argv[])
     shared->setContextProperty("recentFiles", recentFiles);
     shared->setContextProperty("previewService", previewService);
     shared->setContextProperty("metadataExtractor", metadataExtractor);
+    shared->setContextProperty("knowledge", knowledge);
+    // Board / calendar / gallery and saved views read rows from this model.
+    // Task 7b adds the same property; keep one when merging.
+    shared->setContextProperty("knowledgeQuery", new KnowledgeQueryModel(knowledge, &app));
     shared->setContextProperty("diskUsageService", diskUsageService);
     shared->setContextProperty("remoteAccessService", remoteAccessService);
     shared->setContextProperty("rcloneService", rcloneService);
@@ -1108,6 +1117,7 @@ int main(int argc, char *argv[])
         w->sessionState->setGridColumns(session.value("gridColumns").toInt());
         w->sessionState->setRowHeightDetailed(session.value("rowHeightDetailed").toInt());
         w->sessionState->setRowHeightMiller(session.value("rowHeightMiller").toInt());
+        w->sessionState->restoreInspectorState(session);
 
         const QString homePath = QStandardPaths::writableLocation(QStandardPaths::HomeLocation);
         TabModel *activeTab = w->tabModel->activeTab();
@@ -1117,20 +1127,26 @@ int main(int argc, char *argv[])
             ? activeTab->secondaryCurrentPath() : initialPrimaryPath;
 
         auto *fsModel = new FileSystemModel(w);
+        fsModel->setKnowledgeService(knowledge);
         fsModel->setShowHidden(config->showHidden());
         fsModel->setHiddenLast(config->hiddenLast());
         fsModel->setRootPath(initialPrimaryPath);
         auto *splitFsModel = new FileSystemModel(w);
+        splitFsModel->setKnowledgeService(knowledge);
         splitFsModel->setShowHidden(config->showHidden());
         splitFsModel->setHiddenLast(config->hiddenLast());
         if (activeTab && activeTab->splitViewEnabled())
             splitFsModel->setRootPath(initialSecondaryPath);
         auto *millerParentModel = new FileSystemModel(w);
+        millerParentModel->setKnowledgeService(knowledge);
         millerParentModel->setShowHidden(config->showHidden());
         millerParentModel->setHiddenLast(config->hiddenLast());
         auto *millerPreviewModel = new FileSystemModel(w);
+        millerPreviewModel->setKnowledgeService(knowledge);
         millerPreviewModel->setShowHidden(config->showHidden());
         millerPreviewModel->setHiddenLast(config->hiddenLast());
+        auto *knowledgeQuery = new KnowledgeQueryModel(knowledge, w);
+        auto *savedViews = new SavedViewsModel(knowledge, w);
         mark("fsModels populated");
         QObject::connect(config, &ConfigManager::configChanged, w,
                          [=]() {
@@ -1162,6 +1178,8 @@ int main(int argc, char *argv[])
         context->setContextProperty("tabModel", w->tabModel);
         context->setContextProperty("sessionState", w->sessionState);
         context->setContextProperty("fsModel", fsModel);
+        context->setContextProperty("knowledgeQuery", knowledgeQuery);
+        context->setContextProperty("savedViews", savedViews);
         context->setContextProperty("splitFsModel", splitFsModel);
         context->setContextProperty("millerParentModel", millerParentModel);
         context->setContextProperty("millerPreviewModel", millerPreviewModel);
@@ -1310,6 +1328,7 @@ int main(int argc, char *argv[])
         session["gridColumns"] = sessionWindow->sessionState->gridColumns();
         session["rowHeightDetailed"] = sessionWindow->sessionState->rowHeightDetailed();
         session["rowHeightMiller"] = sessionWindow->sessionState->rowHeightMiller();
+        sessionWindow->sessionState->saveInspectorState(&session);
 
         QQuickWindow *win = sessionWindow->window;
         session["windowX"] = win->x();
@@ -1343,6 +1362,8 @@ int main(int argc, char *argv[])
         QObject::connect(sessionWindow->sessionState, &SessionState::gridColumnsChanged, &app, scheduleSessionSave);
         QObject::connect(sessionWindow->sessionState, &SessionState::rowHeightDetailedChanged, &app, scheduleSessionSave);
         QObject::connect(sessionWindow->sessionState, &SessionState::rowHeightMillerChanged, &app, scheduleSessionSave);
+        QObject::connect(sessionWindow->sessionState, &SessionState::inspectorWidthChanged, &app, scheduleSessionSave);
+        QObject::connect(sessionWindow->sessionState, &SessionState::inspectorSectionsChanged, &app, scheduleSessionSave);
         QQuickWindow *win = sessionWindow->window;
         QObject::connect(win, &QQuickWindow::xChanged, &app, scheduleSessionSave);
         QObject::connect(win, &QQuickWindow::yChanged, &app, scheduleSessionSave);

@@ -1,5 +1,6 @@
 import QtQuick
 import HyprFM
+import "../knowledge" as Knowledge
 
 Item {
     id: root
@@ -28,6 +29,61 @@ Item {
     readonly property var gridViewItem: gridLoader.item
     readonly property var detailedViewItem: detailedLoader.item
     readonly property var millerViewItem: millerLoader.item
+
+    // ── Knowledge views (board / calendar / gallery / list) ────────────────
+    // Shown in place of the file views while the shared knowledgeQuery model
+    // asks for one of them (Ctrl+4/5/6 or a saved view). The file views keep
+    // their state underneath and come back when viewType returns to "list".
+    readonly property var knowledgeQueryModel: typeof knowledgeQuery !== "undefined" ? knowledgeQuery : null
+    // The window's knowledge view is on (a list-type saved view, R30). The
+    // query's default viewType is "list" too, so "list" alone never covers
+    // the file views; it takes this flag as well.
+    property bool knowledgeListActive: false
+    property string knowledgeViewType: !knowledgeQueryModel ? ""
+        : ["board", "calendar", "gallery"].indexOf(knowledgeQueryModel.viewType) >= 0
+        ? knowledgeQueryModel.viewType
+        : root.knowledgeListActive && knowledgeQueryModel.viewType === "list" ? "list" : ""
+    readonly property bool knowledgeActive: knowledgeViewType !== ""
+    readonly property var knowledgeViewItem: knowledgeLoader.item
+    // Writes are refused here, with this reason (remote, trash, file picker).
+    readonly property string knowledgeReadOnlyReason: root.readOnlyReasonFor(String(root.currentPath))
+    // fileOps classifies trash and remote (file:// stays local); archives are
+    // checked by scheme and by any archive file on the way up the path.
+    function readOnlyReasonFor(p) {
+        if (p === "")
+            return ""
+        if (typeof picker !== "undefined" && picker)
+            return qsTr("knowledge can't be edited from the file picker")
+        if (/^archive:/i.test(p) || /\/gvfs\/archive:/.test(p) || root.insideArchive(p))
+            return qsTr("knowledge isn't stored inside archives")
+        if (typeof fileOps !== "undefined" && fileOps) {
+            if (fileOps.isTrashPath(p))
+                return qsTr("knowledge isn't stored for items in the trash")
+            if (fileOps.isRemotePath(p))
+                return qsTr("knowledge isn't stored for remote locations")
+        }
+        return ""
+    }
+    function insideArchive(p) {
+        if (typeof fileOps === "undefined" || !fileOps || p.indexOf("://") >= 0)
+            return false
+        let path = p.replace(/\/+$/, "")
+        while (path.lastIndexOf("/") > 0) {
+            if (fileOps.isArchive(path))
+                return true
+            path = path.substring(0, path.lastIndexOf("/"))
+        }
+        return false
+    }
+    signal knowledgePreviewRequested(string path, var orderedPaths)
+    signal knowledgePropertyRequested(string key, string valueType)
+
+    // The window focuses "the active view" by view mode; while a knowledge
+    // view covers the file views, hand that focus on to it.
+    function redirectFocus(view) {
+        if (view.activeFocus && root.knowledgeActive && root.knowledgeViewItem)
+            root.knowledgeViewItem.forceActiveFocus()
+    }
 
     function clamp(value, lo, hi) {
         return Math.max(lo, Math.min(hi, value))
@@ -64,6 +120,7 @@ Item {
     }
 
     function activeView() {
+        if (knowledgeActive && knowledgeViewItem) return knowledgeViewItem
         if (viewMode === "grid") return gridViewItem
         if (viewMode === "miller") return millerViewItem
         return detailedViewItem
@@ -93,7 +150,8 @@ Item {
         sourceComponent: Component {
             FileGridView {
                 property bool zoomReady: false
-                visible: root.viewMode === "grid"
+                visible: root.viewMode === "grid" && !root.knowledgeActive
+                onActiveFocusChanged: root.redirectFocus(this)
                 model: visible ? root.fileModel : null
                 currentPath: root.currentPath
 
@@ -121,7 +179,8 @@ Item {
         sourceComponent: Component {
             FileDetailedView {
                 property bool zoomReady: false
-                visible: root.viewMode === "detailed"
+                visible: root.viewMode === "detailed" && !root.knowledgeActive
+                onActiveFocusChanged: root.redirectFocus(this)
                 viewModel: visible ? root.fileModel : null
                 currentPath: root.currentPath
 
@@ -150,7 +209,8 @@ Item {
         sourceComponent: Component {
             FileMillerView {
                 property bool zoomReady: false
-                visible: root.viewMode === "miller"
+                visible: root.viewMode === "miller" && !root.knowledgeActive
+                onActiveFocusChanged: root.redirectFocus(this)
                 fileModel: visible ? root.fileModel : null
                 currentPath: root.currentPath
 
@@ -181,5 +241,65 @@ Item {
         font.pointSize: Theme.fontNormal
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.Wrap
+    }
+
+    Loader {
+        id: knowledgeLoader
+        objectName: "knowledgeViewLoader"
+        anchors.fill: parent
+        active: root.knowledgeActive
+        sourceComponent: root.knowledgeViewType === "board" ? boardComponent
+            : root.knowledgeViewType === "calendar" ? calendarComponent
+            : root.knowledgeViewType === "gallery" ? galleryComponent
+            : root.knowledgeViewType === "list" ? listComponent : null
+    }
+    Component {
+        id: boardComponent
+        Knowledge.KnowledgeBoardView {
+            queryModel: root.knowledgeQueryModel
+            service: typeof knowledge !== "undefined" ? knowledge : null
+            readOnlyReason: root.knowledgeReadOnlyReason
+            groupByProperty: typeof config !== "undefined" && config ? config.boardGroupProperty : ""
+            onFileActivated: (path, isDir) => root.fileActivated(path, isDir)
+            onPreviewRequested: (path, ordered) => root.knowledgePreviewRequested(path, ordered)
+            onCreatePropertyRequested: (key, type) => root.knowledgePropertyRequested(key, type)
+            onActiveFocusChanged: if (activeFocus) root.interactionStarted()
+        }
+    }
+    Component {
+        id: calendarComponent
+        Knowledge.KnowledgeCalendarView {
+            queryModel: root.knowledgeQueryModel
+            service: typeof knowledge !== "undefined" ? knowledge : null
+            readOnlyReason: root.knowledgeReadOnlyReason
+            defaultDateProperty: typeof config !== "undefined" && config ? config.calendarDateProperty : ""
+            onFileActivated: (path, isDir) => root.fileActivated(path, isDir)
+            onPreviewRequested: (path, ordered) => root.knowledgePreviewRequested(path, ordered)
+            onCreatePropertyRequested: (key, type) => root.knowledgePropertyRequested(key, type)
+            onActiveFocusChanged: if (activeFocus) root.interactionStarted()
+        }
+    }
+    Component {
+        id: galleryComponent
+        Knowledge.KnowledgeGalleryView {
+            queryModel: root.knowledgeQueryModel
+            service: typeof knowledge !== "undefined" ? knowledge : null
+            readOnlyReason: root.knowledgeReadOnlyReason
+            onFileActivated: (path, isDir) => root.fileActivated(path, isDir)
+            onPreviewRequested: (path, ordered) => root.knowledgePreviewRequested(path, ordered)
+            onCreatePropertyRequested: (key, type) => root.knowledgePropertyRequested(key, type)
+            onActiveFocusChanged: if (activeFocus) root.interactionStarted()
+        }
+    }
+    Component {
+        id: listComponent
+        Knowledge.KnowledgeListView {
+            queryModel: root.knowledgeQueryModel
+            service: typeof knowledge !== "undefined" ? knowledge : null
+            readOnlyReason: root.knowledgeReadOnlyReason
+            onFileActivated: (path, isDir) => root.fileActivated(path, isDir)
+            onPreviewRequested: (path, ordered) => root.knowledgePreviewRequested(path, ordered)
+            onActiveFocusChanged: if (activeFocus) root.interactionStarted()
+        }
     }
 }

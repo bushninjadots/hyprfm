@@ -12,9 +12,31 @@ success = "#b8bb26"
 warning = "#fabd2f"
 error = "#fb4934"
 
+# knowledge layer: optional roles; omitted keys derive in Theme.qml
+# tag_fill / tag_text are optional overrides; leaving them unset lets the
+# eight [labels] slot colours tint each chip.
+rating = "#fe8019"
+focus_ring = "#fe8019"
+selection = "#684224"
+calendar_today = "#fe8019"
+calendar_weekend = "#1d2021"
+board_column = "#1d2021"
+board_card = "#3c3836"
+editor_bg = "#282828"
+code_bg = "#1d2021"
+link = "#fe8019"
+
 [terminal]
 # ANSI colours 0-15 of the built-in terminal, from the Gruvbox Dark scheme.
 palette = [
     "#282828", "#cc241d", "#98971a", "#d79921", "#458588", "#b16286", "#689d6a", "#a89984",
     "#928374", "#fb4934", "#b8bb26", "#fabd2f", "#83a598", "#d3869b", "#8ec07c", "#ebdbb2",
+]
+
+[labels]
+# Eight tag/status slot colours: ANSI 1-6 then bright 9-10.
+# All eight or none, like the terminal palette.
+palette = [
+    "#cc241d", "#98971a", "#d79921", "#458588",
+    "#b16286", "#689d6a", "#fb4934", "#b8bb26",
 ]
