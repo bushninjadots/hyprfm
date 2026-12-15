@@ -10,8 +10,8 @@ Item {
 
     readonly property int rowHeight: Math.round(36 * Theme.uiScale)
 
-    // The same coloured folder icons as Essentials (Home, Downloads…), like
-    // Zen's favicons.
+    // The same folder icons as Essentials (Home, Downloads…), like Zen's
+    // favicons.
     function iconFor(path) {
         const tiles = ZenLogic.essentialTiles([path], fsModel.homePath(), () => true)
         return tiles.length > 0 ? tiles[0].icon : "folder"
@@ -112,16 +112,15 @@ Item {
             Accessible.role: Accessible.PageTab
             Accessible.name: row.title || "New Tab"
 
-            Image {
+            ZenFolderIcon {
                 id: tabIcon
                 anchors.left: parent.left
-                anchors.leftMargin: 10
+                anchors.leftMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
-                width: 18; height: 18
-                sourceSize: Qt.size(36, 36)
-                asynchronous: true
-                opacity: row.current || rowHover.hovered ? 1.0 : 0.85
-                source: "image://icon/" + root.iconFor(row.path) + "?theme=" + config.iconTheme + "&r=" + config.iconRevision
+                kind: root.iconFor(row.path)
+                path: row.path
+                size: 16
+                color: row.current ? Theme.text : Theme.subtext
             }
 
             Text {

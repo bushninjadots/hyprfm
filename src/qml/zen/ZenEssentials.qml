@@ -18,9 +18,12 @@ Item {
         revision
         return ZenLogic.essentialTiles(paths, fsModel.homePath(), p => fileOps.pathExists(p))
     }
-    readonly property int columns: Math.max(1, Math.min(4, tiles.length))
     readonly property int spacing: 8
-    readonly property int tileHeight: Math.round(54 * Theme.uiScale)
+    // Each tile needs room for its name: as many columns as fit, up to 4.
+    readonly property int minTileWidth: Math.round(80 * Theme.uiScale)
+    readonly property int columns: Math.max(1, Math.min(4, tiles.length,
+        Math.floor((width + spacing) / (minTileWidth + spacing))))
+    readonly property int tileHeight: Math.round(58 * Theme.uiScale)
 
     signal tileClicked(string path)
     signal tileMiddleClicked(string path)
@@ -95,12 +98,28 @@ Item {
                 Accessible.role: Accessible.Button
                 Accessible.name: modelData.name
 
-                Image {
+                Column {
                     anchors.centerIn: parent
-                    width: Math.round(26 * Theme.uiScale); height: width
-                    sourceSize: Qt.size(64, 64)
-                    asynchronous: true
-                    source: "image://icon/" + tile.modelData.icon + "?theme=" + config.iconTheme + "&r=" + config.iconRevision
+                    width: parent.width - 12
+                    spacing: 5
+
+                    ZenFolderIcon {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        kind: tile.modelData.icon
+                        path: tile.modelData.path
+                        size: Math.round(20 * Theme.uiScale)
+                        color: tile.current ? Theme.accent : Theme.text
+                    }
+                    Text {
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        text: tile.modelData.name
+                        color: tile.current ? Theme.text : Theme.subtext
+                        font.pointSize: Theme.fontSmall
+                        font.weight: tile.current ? Font.Medium : Font.Normal
+                    }
                 }
 
                 HoverHandler { id: tileHover }
