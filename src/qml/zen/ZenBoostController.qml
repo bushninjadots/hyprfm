@@ -1,5 +1,6 @@
 import QtQuick
 import HyprFM
+import "ZenLogic.mjs" as ZenLogic
 
 // Applies the Zen Boost of the open folder (or its nearest Boosted parent)
 // and undoes it on leaving: colours through the Theme singleton, the font
@@ -28,11 +29,14 @@ Item {
     }
 
     // ── Colours: Bindings put the Theme back when the Boost ends ──
-    readonly property real _strength: effective.tint
+    // "@labelN" colours resolve through the theme, so they change with it.
+    readonly property string _tint: ZenLogic.resolveBoostColour(effective.tint, Theme.swatchPalette)
+    readonly property string _border: ZenLogic.resolveBoostColour(effective.borderColor, Theme.swatchPalette)
+    readonly property real _strength: _tint
         ? (effective.tintStrength !== undefined ? effective.tintStrength : 0.6) : 0
-    Binding { target: Theme; property: "boostTint"; value: ctl.effective.tint || "transparent" }
+    Binding { target: Theme; property: "boostTint"; value: ctl._tint || "transparent" }
     Binding { target: Theme; property: "boostTintStrength"; value: ctl._strength }
-    Binding { target: Theme; property: "boostBorder"; value: ctl.effective.borderColor || "" }
+    Binding { target: Theme; property: "boostBorder"; value: ctl._border }
     Binding {
         target: Theme
         property: "boostPalette"

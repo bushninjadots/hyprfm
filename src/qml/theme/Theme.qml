@@ -81,8 +81,13 @@ QtObject {
                 ansi.push(terminalPalette[wanted[i]])
             return ansi
         }
-        return _derivedLabelPalette()
+        return _derivedLabelPalette(root.accent)
     }
+    // The same eight colours before any Boost tint: the Boost swatches, and
+    // what "@labelN" Boost colours resolve to (from the tinted accent they
+    // would feed back into the tint).
+    readonly property var swatchPalette: theme.labelPalette.length === 8 || terminalPalette.length === 16
+        ? labelPalette : _derivedLabelPalette(_paletteAccent)
 
     property int radiusSmall: config.radiusSmall
     property int radiusMedium: config.radiusMedium
@@ -259,11 +264,11 @@ QtObject {
         return Qt.rgba(_linearToSrgb(r), _linearToSrgb(g), _linearToSrgb(bl), 1.0)
     }
 
-    function _derivedLabelPalette() {
-        const lab = _oklab(root.accent)
+    function _derivedLabelPalette(fromAccent) {
+        const lab = _oklab(fromAccent)
         const chroma = Math.sqrt(lab.a * lab.a + lab.b * lab.b)
         const hue = Math.atan2(lab.b, lab.a) * 180 / Math.PI
-        const slots = [root.accent, root.success, root.subtext]
+        const slots = [fromAccent, root.success, root.subtext]
         for (let i = 1; i <= 5; ++i)
             slots.push(_oklch(lab.L, chroma, hue + i * 45))
         return slots

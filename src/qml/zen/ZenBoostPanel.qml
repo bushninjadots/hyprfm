@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HyprFM
 import Quill as Q
+import "ZenLogic.mjs" as ZenLogic
 
 // Zen Boost editor for the open folder: colours (tint + border), text,
 // layout, light/dark, Focus and Zap. Every change saves at once; an
@@ -15,6 +16,48 @@ Popup {
 
     readonly property var own: controller.ownBoost
     readonly property var eff: controller.effective
+    // "Change with wallpaper": swatches save theme slots ("@labelN") that
+    // Matugen recolours with the wallpaper; off saves fixed colours. On
+    // unless this folder's colours are already fixed.
+    property var _followChoice: null
+    readonly property bool followWallpaper: _followChoice !== null
+        ? _followChoice : !(_isFixed(eff.tint) || _isFixed(eff.borderColor))
+    function _isFixed(v) {
+        return !!v && String(v).charAt(0) === "#"
+    }
+    function _slotValue(index, colour) {
+        return followWallpaper ? "@label" + index : String(colour)
+    }
+    function _isChosen(value, index, colour) {
+        if (!value)
+            return false
+        return value === "@label" + index || (_isFixed(value) && Qt.colorEqual(value, colour))
+    }
+    // Turns the colours already picked into theme slots or fixed colours.
+    function _setFollow(on) {
+        _followChoice = on
+        const palette = Theme.swatchPalette
+        const changes = {}
+        for (const key of ["tint", "borderColor"]) {
+            const v = eff[key]
+            if (!v)
+                continue
+            if (on && _isFixed(v)) {
+                for (let i = 0; i < palette.length; ++i) {
+                    if (Qt.colorEqual(palette[i], v)) {
+                        changes[key] = "@label" + i
+                        break
+                    }
+                }
+            } else if (!on && !_isFixed(v)) {
+                const hex = ZenLogic.resolveBoostColour(v, palette)
+                if (hex)
+                    changes[key] = hex
+            }
+        }
+        if (Object.keys(changes).length > 0)
+            controller.update(changes)
+    }
     readonly property string folderName: {
         const p = controller.path;
         if (p === fsModel.homePath())
@@ -173,20 +216,27 @@ Popup {
                     canReset: !!popup.own.tint || !!popup.own.borderColor
                     onReset: popup.controller.resetSection("colours")
                 }
+                Q.Toggle {
+                    objectName: "boostFollowWallpaper"
+                    Layout.fillWidth: true
+                    label: "Change with wallpaper"
+                    checked: popup.followWallpaper
+                    onToggled: value => popup._setFollow(value)
+                }
                 Flow {
                     Layout.fillWidth: true
                     spacing: 8
                     Repeater {
-                        model: Theme.labelPalette
+                        model: Theme.swatchPalette
                         delegate: Swatch {
                             required property var modelData
                             required property int index
                             objectName: "boostTintSwatch_" + index
                             swatch: modelData
                             label: "Tint " + (index + 1)
-                            chosen: !!popup.eff.tint && Qt.colorEqual(popup.eff.tint, modelData)
+                            chosen: popup._isChosen(popup.eff.tint, index, modelData)
                             onPicked: popup.controller.update({
-                                tint: String(modelData),
+                                tint: popup._slotValue(index, modelData),
                                 tintStrength: popup.eff.tintStrength !== undefined ? popup.eff.tintStrength : 0.6
                             })
                         }
@@ -224,16 +274,16 @@ Popup {
                         })
                     }
                     Repeater {
-                        model: Theme.labelPalette
+                        model: Theme.swatchPalette
                         delegate: Swatch {
                             required property var modelData
                             required property int index
                             objectName: "boostBorderSwatch_" + index
                             swatch: modelData
                             label: "Border colour " + (index + 1)
-                            chosen: !!popup.eff.borderColor && Qt.colorEqual(popup.eff.borderColor, modelData)
+                            chosen: popup._isChosen(popup.eff.borderColor, index, modelData)
                             onPicked: popup.controller.update({
-                                borderColor: String(modelData)
+                                borderColor: popup._slotValue(index, modelData)
                             })
                         }
                     }

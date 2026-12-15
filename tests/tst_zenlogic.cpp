@@ -83,6 +83,19 @@ private slots:
         QCOMPARE(call("tintedAccent", {"#ff7cc4ff", "#ffff8800", 1, "#ff101418"}).toString(), QStringLiteral("#ff8800"));
     }
 
+    void testResolveBoostColour()
+    {
+        QJSValue labels = engine.newArray(2);
+        labels.setProperty(0, "#111111");
+        labels.setProperty(1, "#222222");
+        QCOMPARE(call("resolveBoostColour", {"@label1", labels}).toString(), QStringLiteral("#222222"));
+        QCOMPARE(call("resolveBoostColour", {"#abcdef", labels}).toString(), QStringLiteral("#abcdef"));
+        QCOMPARE(call("resolveBoostColour", {"@label5", labels}).toString(), QString());   // slot missing
+        QCOMPARE(call("resolveBoostColour", {"@accent", labels}).toString(), QString());
+        QCOMPARE(call("resolveBoostColour", {"", labels}).toString(), QString());
+        QCOMPARE(call("resolveBoostColour", {QJSValue(QJSValue::UndefinedValue), labels}).toString(), QString());
+    }
+
     void testBorderColorChoice()
     {
         QJSValue in = engine.newObject();

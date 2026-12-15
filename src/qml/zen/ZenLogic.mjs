@@ -144,3 +144,20 @@ export function borderColor(input) {
     const accent = parseColor(input && input.accent) || overlay
     return toHex(mix(overlay, accent, 0.5))
 }
+
+// A Boost colour is fixed ("#rrggbb") or a theme slot ("@label0".."@label7")
+// that follows the theme, so Matugen recolours the folder with the wallpaper.
+// labels: the theme's eight label colours. "" when unset or unknown.
+export function resolveBoostColour(value, labels) {
+    if (!value)
+        return ""
+    const s = String(value)
+    if (s.charAt(0) !== "@")
+        return s
+    const m = /^@label([0-7])$/.exec(s)
+    const list = labels || []
+    if (!m || Number(m[1]) >= list.length)
+        return ""
+    const c = list[Number(m[1])]
+    return c === undefined || c === null ? "" : String(c)
+}

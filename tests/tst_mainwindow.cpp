@@ -61,6 +61,8 @@ class TestMainWindow : public QObject
         TabListModel *tabModel = nullptr;
         SessionState *sessionState = nullptr;
         BoostStore *boosts = nullptr;
+        ThemeLoader *themeLoader = nullptr;
+        QStringList themeDirs;
         BookmarkModel *bookmarks = nullptr;
         SearchService *searchService = nullptr;
         SearchProxyModel *searchProxy = nullptr;
@@ -88,6 +90,8 @@ class TestMainWindow : public QObject
             auto *config = new ConfigManager(configDir + "/config.toml", &owner, themeDirs);
             auto *theme = new ThemeLoader(&owner);
             theme->loadTheme(config->theme(), themeDirs);
+            themeLoader = theme;
+            this->themeDirs = themeDirs;
             tabModel = new TabListModel(&owner);
             bookmarks = new BookmarkModel(&owner);
             QObject::connect(bookmarks, &BookmarkModel::bookmarksChanged, config, [this, config] {
@@ -1362,6 +1366,71 @@ private slots:
         QTRY_VERIFY((panel = app.item("zenBoostPanel")) && panel->isVisible());
     }
 
+// A Boost colour saved as a theme slot ("@labelN") follows the theme, so
+    // a Matugen recolour after a wallpaper change recolours the folder too.
+    void testBoostWallpaperColourFollowsTheme()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "zen");
+        QTemporaryDir dir;
+        const QString boosted = mkdirs(dir, "boosted");
+        app.boosts->setBoost(boosted, {{"tint", "@label0"}, {"tintStrength", 1.0}, {"borderColor", "@label1"}});
+        go(app, boosted);
+        QTRY_VERIFY(app.window->property("zenBoostActive").toBool());
+        auto slot = [&](int i) { return themeOf(app)->property("swatchPalette").toList().at(i).value<QColor>(); };
+        auto border = [&] { return themeOf(app)->property("zenBorder").value<QColor>(); };
+        auto tint = [&] { return themeOf(app)->property("boostTint").value<QColor>(); };
+        QTRY_COMPARE(border().rgb(), slot(1).rgb());
+        QCOMPARE(tint().rgb(), slot(0).rgb());
+        const QColor before = border();
+
+        const QString other = app.themeLoader->property("labelPalette").toList().value(1).value<QColor>()
+                == QColor("#bf616a") ? QStringLiteral("dracula") : QStringLiteral("nord");
+        app.themeLoader->loadTheme(other, app.themeDirs);   // what a wallpaper change does
+        QTRY_VERIFY(border() != before);
+        QTRY_COMPARE(border().rgb(), slot(1).rgb());
+        QCOMPARE(tint().rgb(), slot(0).rgb());
+        QCOMPARE(app.boosts->boostFor(boosted).value("borderColor").toString(), QStringLiteral("@label1"));
+    }
+
+    // "Change with wallpaper" off saves fixed colours; back on turns them
+    // into theme slots again.
+    void testBoostPanelFixedColourSwitch()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "zen");
+        QTemporaryDir dir;
+        const QString path = touchFiles(dir, {});
+        go(app, path);
+        QTRY_COMPARE(app.tabModel->activeTab()->currentPath(), path);
+        QTest::qWait(50);
+        QVERIFY(QMetaObject::invokeMethod(app.window, "openBoostPanel"));
+        QQuickItem *follow = nullptr;
+        QTRY_VERIFY((follow = app.item("boostFollowWallpaper")) && shown(follow));
+        auto clickSwitch = [&] {
+            const QPointF p = follow->mapToScene(QPointF(follow->width() - 20, follow->height() / 2));
+            QTest::mouseClick(app.window, Qt::LeftButton, {}, p.toPoint());
+        };
+        clickSwitch();
+        QTRY_VERIFY(!follow->property("checked").toBool());
+        QQuickItem *swatch = app.item("boostBorderSwatch_3");
+        QVERIFY(swatch && shown(swatch));
+        const QColor swatchColor = swatch->property("swatch").value<QColor>();
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, app.center(swatch));
+        QTRY_VERIFY(app.boosts->hasBoost(path));
+        const QString fixed = app.boosts->boostFor(path).value("borderColor").toString();
+        QVERIFY2(fixed.startsWith('#'), qPrintable(fixed));
+        QCOMPARE(QColor(fixed).rgb(), swatchColor.rgb());
+        QVERIFY(swatch->property("chosen").toBool());
+
+        clickSwitch();
+        QTRY_VERIFY(follow->property("checked").toBool());
+        QTRY_COMPARE(app.boosts->boostFor(path).value("borderColor").toString(), QStringLiteral("@label3"));
+        QVERIFY(swatch->property("chosen").toBool());
+    }
+
     void testBoostPanelTintSwatchSaves()
     {
         App app;
@@ -1376,10 +1445,13 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(app.window, "openBoostPanel"));
         QQuickItem *swatch = nullptr;
         QTRY_VERIFY((swatch = app.item("boostTintSwatch_2")) && shown(swatch));
-        const QColor swatchColor = swatch->property("swatch").value<QColor>();
+        QQuickItem *follow = app.item("boostFollowWallpaper");
+        QVERIFY(follow);
+        QVERIFY(follow->property("checked").toBool());   // on by default
         QTest::mouseClick(app.window, Qt::LeftButton, {}, app.center(swatch));
         QTRY_VERIFY(app.boosts->hasBoost(path));
-        QCOMPARE(QColor(app.boosts->boostFor(path).value("tint").toString()).rgb(), swatchColor.rgb());
+        // Saved as the theme's colour slot, so it follows Matugen.
+        QCOMPARE(app.boosts->boostFor(path).value("tint").toString(), QStringLiteral("@label2"));
         QTRY_VERIFY(accentOf(app) != original);
         if (const QByteArray out = qgetenv("HYPRFM_TEST_GRAB_BOOST"); !out.isEmpty()) {
             QTest::qWait(400);

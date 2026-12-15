@@ -161,6 +161,20 @@ private slots:
         QCOMPARE(bad.readAll(), json);
     }
 
+    // "@labelN" names one of the theme's eight label colours (follows Matugen).
+    void testThemeSlotColoursKept()
+    {
+        QTemporaryDir dir;
+        BoostStore store(dir.path() + "/boosts.json");
+        const QString a = dir.path();
+        store.setBoost(a, {{"tint", "@label3"}, {"borderColor", "@label0"}, {"fontFamily", "Inter"}});
+        QCOMPARE(store.boostFor(a).value("tint").toString(), QStringLiteral("@label3"));
+        QCOMPARE(store.boostFor(a).value("borderColor").toString(), QStringLiteral("@label0"));
+        store.setBoost(a, {{"tint", "@label8"}, {"borderColor", "@accent"}, {"fontFamily", "Inter"}});
+        QVERIFY(!store.boostFor(a).contains("tint"));
+        QVERIFY(!store.boostFor(a).contains("borderColor"));
+    }
+
     void testRemoveBoost()
     {
         BoostStore store(storePath());

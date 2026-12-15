@@ -12,7 +12,9 @@
 namespace {
 
 const QStringList kStringKeys = {"tint", "borderColor", "fontFamily", "viewMode", "sortBy", "scheme"};
-// Colour keys hold "#rrggbb" (or "#aarrggbb"), stored lower-case.
+// Colour keys hold "#rrggbb" (or "#aarrggbb"), stored lower-case, or
+// "@label0".."@label7": one of the theme's label colours, so the folder
+// follows Matugen when the wallpaper changes.
 const QStringList kColourKeys = {"tint", "borderColor"};
 const QStringList kNumberKeys = {"tintStrength", "textScale", "gridColumns"};
 const QStringList kBoolKeys = {"thisFolderOnly", "sortAscending", "focus"};
@@ -134,7 +136,7 @@ QVariantMap BoostStore::sanitized(const QVariantMap &boost)
             if (v.typeId() != QMetaType::QString || v.toString().isEmpty())
                 continue;
             if (kColourKeys.contains(key)) {
-                static const QRegularExpression hex(QStringLiteral("^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"));
+                static const QRegularExpression hex(QStringLiteral("^(#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})|@label[0-7])$"));
                 const QString colour = v.toString().trimmed();
                 if (hex.match(colour).hasMatch())
                     out.insert(key, colour.toLower());
