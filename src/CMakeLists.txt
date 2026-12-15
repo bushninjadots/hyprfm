@@ -120,6 +120,7 @@ list(APPEND hyprfm_qml_module_args
         qml/zen/ZenBackdrop.qml
         qml/zen/ZenSidebar.qml
         qml/zen/ZenBoostController.qml
+        qml/zen/ZenBoostPanel.qml
         qml/zen/ZenTopRow.qml
         qml/zen/ZenAddressBar.qml
         qml/zen/ZenEssentials.qml
@@ -161,6 +162,7 @@ list(APPEND hyprfm_qml_module_args
         qml/icons/IconChevronLeft.qml
         qml/icons/IconChevronUp.qml
         qml/icons/IconX.qml
+        qml/icons/IconZap.qml
         qml/icons/IconMinus.qml
         qml/icons/IconSquare.qml
         qml/icons/IconPause.qml

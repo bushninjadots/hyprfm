@@ -61,6 +61,8 @@ Item {
     property var _savedCompact: null
 
     onEffectiveChanged: Qt.callLater(ctl._apply)
+    // A new folder starts with its zapped files hidden again.
+    onPathChanged: if (listing) listing.zapRevealed = false
 
     function _apply() {
         const e = effective || ({})
@@ -138,6 +140,69 @@ Item {
             window.zenFocusMode = false
             _savedCompact = null
         }
+    }
+
+    // ── Editing (Boost panel, zap mode) ──
+    // The folder's own Boost, or {} when it has none (it may still inherit).
+    readonly property var ownBoost: active && path !== "" && _haveStore ? _own(path, boosts.revision) : ({})
+    // Boosted here only through a parent folder's Boost.
+    readonly property bool inherited: boosted && Object.keys(ownBoost).length === 0
+    function _own(p, revision) { return boosts.hasBoost(p) ? boosts.boostFor(p) : ({}) }
+
+    // The folder's own Boost to edit: its existing one, or a copy of the
+    // inherited one (editing an inherited Boost gives the folder its own).
+    function _editable() {
+        if (boosts.hasBoost(path))
+            return Object.assign({}, boosts.boostFor(path))
+        const copy = Object.assign({}, effective)
+        delete copy.source
+        delete copy.zapPaths
+        delete copy.thisFolderOnly
+        return copy
+    }
+
+    // changes: {key: value}; null or undefined removes the key.
+    function update(changes) {
+        if (!active || path === "")
+            return
+        const next = _editable()
+        for (const key in changes) {
+            if (changes[key] === null || changes[key] === undefined)
+                delete next[key]
+            else
+                next[key] = changes[key]
+        }
+        boosts.setBoost(path, next)
+    }
+
+    function resetSection(section) {
+        if (!active || path === "")
+            return
+        if (!boosts.hasBoost(path))
+            boosts.setBoost(path, _editable())
+        boosts.resetSection(path, section)
+    }
+
+    // Removes the Boost in effect here (the folder's own, or the parent's it
+    // inherits); everything it changed is put back by the Bindings above.
+    function removeBoost() {
+        if (boosted)
+            boosts.removeBoost(sourcePath)
+    }
+
+    function zapPaths(paths) {
+        if (!paths || paths.length === 0)
+            return
+        const current = (_editable().zapPaths || []).slice()
+        for (let i = 0; i < paths.length; ++i)
+            if (current.indexOf(paths[i]) < 0)
+                current.push(paths[i])
+        update({ zapPaths: current })
+    }
+
+    function unzapPath(p) {
+        const current = (ownBoost.zapPaths || []).filter(x => x !== p)
+        update({ zapPaths: current.length > 0 ? current : null })
     }
 
     // Writes the tab's current view and sort into the Boost that owns this

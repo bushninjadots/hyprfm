@@ -33,6 +33,8 @@ Rectangle {
     property bool isLoading: false
     // Files a Zen Boost's Zap hides here.
     property int zappedCount: 0
+    property bool zapRevealed: false
+    signal zapRevealToggled()
 
     // A local directory lists in a few milliseconds, so showing the spinner the
     // moment a load starts only flashes the item count off and straight back on
@@ -162,6 +164,18 @@ Rectangle {
             color: Theme.subtext
             font.pointSize: Theme.fontSmall
             verticalAlignment: Text.AlignVCenter
+        }
+
+        Text {
+            objectName: "statusZapToggle"
+            visible: statusBar.zappedCount > 0
+            text: statusBar.zapRevealed ? "hide" : "show"
+            color: Theme.accent
+            font.pointSize: Theme.fontSmall
+            verticalAlignment: Text.AlignVCenter
+            Accessible.role: Accessible.Button
+            Accessible.name: statusBar.zapRevealed ? "Hide zapped files" : "Show zapped files"
+            TapHandler { onTapped: statusBar.zapRevealToggled() }
         }
 
         Text {

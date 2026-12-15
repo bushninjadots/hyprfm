@@ -1329,6 +1329,144 @@ private slots:
         QCOMPARE(uiFont->property("scale").toDouble(), 1.0);
     }
 
+    // ── Zen Boost panel, zap mode and indicators ──
+    static QObject *subViewOf(App &app)
+    {
+        QVariant v;
+        QMetaObject::invokeMethod(app.window, "activeSubView", Q_RETURN_ARG(QVariant, v));
+        return v.value<QObject *>();
+    }
+    static QAbstractItemModel *fsModelOf(App &app)
+    {
+        return app.engine.rootContext()->contextProperty("fsModel").value<QAbstractItemModel *>();
+    }
+    static QString touchFiles(const QTemporaryDir &dir, const QStringList &names)
+    {
+        for (const QString &n : names) {
+            QFile f(dir.path() + "/" + n);
+            f.open(QIODevice::WriteOnly);
+        }
+        return QFileInfo(dir.path()).canonicalFilePath();
+    }
+
+    void testBoostPanelOpensFromAddressBar()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "zen");
+        QQuickItem *bolt = nullptr;
+        QTRY_VERIFY((bolt = app.item("zenBoostButton")) && shown(bolt));
+        QTRY_VERIFY(shown(app.item("zenHeaderBoost")));
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, app.center(bolt));
+        QQuickItem *panel = nullptr;
+        QTRY_VERIFY((panel = app.item("zenBoostPanel")) && panel->isVisible());
+    }
+
+    void testBoostPanelTintSwatchSaves()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "zen");
+        QTemporaryDir dir;
+        const QString path = touchFiles(dir, {});
+        go(app, path);
+        QTRY_COMPARE(app.tabModel->activeTab()->currentPath(), path);
+        QTest::qWait(50);
+        const QColor original = accentOf(app);
+        QVERIFY(QMetaObject::invokeMethod(app.window, "openBoostPanel"));
+        QQuickItem *swatch = nullptr;
+        QTRY_VERIFY((swatch = app.item("boostTintSwatch_2")) && shown(swatch));
+        const QColor swatchColor = swatch->property("swatch").value<QColor>();
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, app.center(swatch));
+        QTRY_VERIFY(app.boosts->hasBoost(path));
+        QCOMPARE(QColor(app.boosts->boostFor(path).value("tint").toString()).rgb(), swatchColor.rgb());
+        QTRY_VERIFY(accentOf(app) != original);
+        if (const QByteArray out = qgetenv("HYPRFM_TEST_GRAB_BOOST"); !out.isEmpty()) {
+            QTest::qWait(400);
+            app.window->grabWindow().save(QString::fromLocal8Bit(out));
+        }
+    }
+
+    void testZapModePicksAndEscEnds()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "zen");
+        QTemporaryDir dir;
+        const QString path = touchFiles(dir, {"a.txt", "b.txt"});
+        go(app, path);
+        QTRY_COMPARE(fsModelOf(app)->rowCount(), 2);
+        QVERIFY(QMetaObject::invokeMethod(app.window, "startZapMode"));
+        QTRY_VERIFY(shown(app.item("zapBanner")));
+        QObject *view = subViewOf(app);
+        QVERIFY(view);
+        QVERIFY(QMetaObject::invokeMethod(view, "selectIndex", Q_ARG(QVariant, 0), Q_ARG(QVariant, false), Q_ARG(QVariant, false)));
+        QTRY_COMPARE(fsModelOf(app)->rowCount(), 1);
+        QCOMPARE(app.boosts->boostFor(path).value("zapPaths").toStringList().size(), 1);
+        QTRY_VERIFY(app.item("statusZapped")->property("text").toString().contains("1 zapped"));
+        QTest::keyClick(app.window, Qt::Key_Escape);
+        QTRY_COMPARE(app.window->property("zapMode").toBool(), false);
+        QVERIFY(!app.item("zapBanner")->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(subViewOf(app), "selectIndex", Q_ARG(QVariant, 0), Q_ARG(QVariant, false), Q_ARG(QVariant, false)));
+        QTRY_COMPARE(app.window->property("currentSelectedCount").toInt(), 1);
+        QCOMPARE(fsModelOf(app)->rowCount(), 1);
+    }
+
+    void testZappedNotInSelectAll()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "zen");
+        QTemporaryDir dir;
+        const QString path = touchFiles(dir, {"a.txt", "b.txt", "c.log"});
+        app.boosts->setBoost(path, {{"zapPatterns", QStringList{"*.log"}}});
+        go(app, path);
+        QTRY_COMPARE(fsModelOf(app)->rowCount(), 2);
+        QVERIFY(QMetaObject::invokeMethod(subViewOf(app), "selectAll"));
+        QTRY_COMPARE(app.window->property("currentSelectedCount").toInt(), 2);
+    }
+
+    void testTabShowsBoostDot()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "zen");
+        QTemporaryDir dir;
+        const QString path = touchFiles(dir, {});
+        go(app, path);
+        QTRY_VERIFY(app.item("zenTabBoostDot_0"));
+        QVERIFY(!app.item("zenTabBoostDot_0")->isVisible());
+        app.boosts->setBoost(path, {{"tint", "#ff0000"}});
+        QTRY_VERIFY(app.item("zenTabBoostDot_0")->isVisible());
+        app.boosts->removeBoost(path);
+        QTRY_VERIFY(!app.item("zenTabBoostDot_0")->isVisible());
+    }
+
+    void testRemoveBoostClearsEverything()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "zen");
+        QTemporaryDir dir;
+        const QString path = touchFiles(dir, {"a.txt", "b.log"});
+        go(app, dir.path() + "/..");
+        QTest::qWait(50);
+        const QColor original = accentOf(app);
+        app.boosts->setBoost(path, {{"tint", "#ff0000"}, {"tintStrength", 1.0}, {"focus", true},
+                                    {"zapPatterns", QStringList{"*.log"}}});
+        go(app, path);
+        QTRY_COMPARE(app.window->property("zenCompact").toBool(), true);
+        QTRY_COMPARE(fsModelOf(app)->rowCount(), 1);
+        QVERIFY(QMetaObject::invokeMethod(app.window, "openBoostPanel"));
+        QQuickItem *remove = nullptr;
+        QTRY_VERIFY((remove = app.item("boostRemove")) && shown(remove));
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, app.center(remove));
+        QTRY_VERIFY(!app.boosts->hasBoost(path));
+        QTRY_COMPARE(accentOf(app), original);
+        QTRY_COMPARE(app.window->property("zenCompact").toBool(), false);
+        QTRY_COMPARE(fsModelOf(app)->rowCount(), 2);
+    }
+
     void testSettingsAboutShowsVersion()
     {
         QCoreApplication::setApplicationVersion(QStringLiteral("v9.9.9-test"));

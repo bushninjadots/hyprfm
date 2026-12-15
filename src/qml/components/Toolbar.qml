@@ -63,6 +63,7 @@ Rectangle {
     onFilterPanelOpenChanged: syncFilterPanelState()
 
     signal newFolderRequested()
+    signal boostRequested()
     signal searchClicked()
     signal connectRemoteRequested()
     signal homeClicked()
@@ -272,6 +273,29 @@ Rectangle {
                         const trimmed = p.replace(/\/+$/, "")
                         return trimmed.substring(trimmed.lastIndexOf("/") + 1) || trimmed
                     }
+                }
+
+                // Zen: the open folder's Boost (also in the address bar).
+                Rectangle {
+                    objectName: "zenHeaderBoost"
+                    visible: root.zenMode && !root.searchMode
+                    Layout.alignment: Qt.AlignVCenter
+                    Layout.preferredWidth: Theme.compactControlSize
+                    Layout.preferredHeight: Theme.compactControlSize
+                    radius: Theme.radiusMedium
+                    readonly property bool boosted: typeof boosts !== "undefined" && boosts !== null
+                        && root.navigationPath !== ""
+                        && (boosts.revision, !!boosts.effectiveBoost(root.navigationPath).source)
+                    color: headerBoostHover.hovered ? Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.1) : "transparent"
+                    Accessible.role: Accessible.Button
+                    Accessible.name: boosted ? "Edit this folder's Boost" : "Boost this folder"
+                    IconZap {
+                        anchors.centerIn: parent
+                        size: 16
+                        color: parent.boosted ? Theme.accent : Theme.subtext
+                    }
+                    HoverHandler { id: headerBoostHover }
+                    TapHandler { onTapped: root.boostRequested() }
                 }
 
                 // Search bar (shown in search mode)

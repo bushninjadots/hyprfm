@@ -187,6 +187,10 @@ ApplicationWindow {
     property bool zenCompact: false
     // Focus Boost: the card's toolbar hides too (set by zenBoosts).
     property bool zenFocusMode: false
+    // Zap mode: a click on a file hides it in this folder's Boost instead of
+    // selecting it. Esc or the banner's Done ends it.
+    property bool zapMode: false
+    onZenLayoutChanged: if (!zenLayout) zapMode = false
     readonly property bool zenBoostActive: zenBoosts.boosted
     readonly property bool zenEffectiveCompact: zenLayout && (zenCompact || windowTooNarrowForSidebar)
     readonly property bool zenSidebarShown: ZenLogic.compactSidebarVisible({
@@ -199,6 +203,66 @@ ApplicationWindow {
         keyboardReveal: zenAddressEditing
     })
 
+    Loader {
+        id: boostPanelLoader
+        active: false
+        sourceComponent: Zen.ZenBoostPanel {
+            controller: zenBoosts
+            window: root
+            parent: Overlay.overlay
+            x: root.zenSidebarOnRight ? root.width - width - 12 : Math.min(root.sidebarWidth + 12, root.width - width - 12)
+            y: 12
+        }
+        onLoaded: item.open()
+    }
+
+    Connections {
+        target: zenSidebarLoader.item ? zenSidebarLoader.item.addressBar : null
+        function onBoostRequested() { root.openBoostPanel() }
+    }
+
+    // Zap mode banner, over the content card.
+    Rectangle {
+        objectName: "zapBanner"
+        visible: root.zapMode
+        z: 50
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 44
+        width: zapBannerRow.implicitWidth + 28
+        height: Theme.controlSize
+        radius: height / 2
+        color: Theme.containerColor(Theme.mantle, 0.96)
+        border.width: Math.max(1, Theme.zenBorderWidth)
+        border.color: Theme.accent
+        Row {
+            id: zapBannerRow
+            anchors.centerIn: parent
+            spacing: 12
+            IconZap {
+                anchors.verticalCenter: parent.verticalCenter
+                size: 14
+                color: Theme.accent
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "Click files to zap · Esc to finish"
+                color: Theme.text
+                font.pointSize: Theme.fontSmall
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "Done"
+                color: Theme.accent
+                font.pointSize: Theme.fontSmall
+                font.weight: Font.DemiBold
+                Accessible.role: Accessible.Button
+                Accessible.name: "Finish zapping"
+                TapHandler { onTapped: root.zapMode = false }
+            }
+        }
+    }
+
     // Zen Boosts for the active tab's folder (primary pane).
     Zen.ZenBoostController {
         id: zenBoosts
@@ -209,6 +273,40 @@ ApplicationWindow {
         tab: tabModel.activeTab
         listing: fsModel
         searchResults: searchProxy
+    }
+
+    function openBoostPanel() {
+        if (!root.zenLayout)
+            return
+        boostPanelLoader.active = true
+        if (boostPanelLoader.item)
+            boostPanelLoader.item.open()
+    }
+
+    function startZapMode() {
+        if (!root.zenLayout)
+            return
+        const subView = activeSubView()
+        if (subView && subView.clearSelection)
+            subView.clearSelection()
+        zapMode = true
+    }
+
+    // In zap mode the selection a click makes is zapped and cleared again.
+    function zapSelection() {
+        const subView = activeSubView()
+        if (!subView || !subView.selectedIndices || subView.selectedIndices.length === 0)
+            return false
+        const model = paneModel(activePane)
+        const paths = []
+        for (let i = 0; i < subView.selectedIndices.length; ++i) {
+            const p = filePathFromModel(model, subView.selectedIndices[i])
+            if (p)
+                paths.push(p)
+        }
+        subView.clearSelection()
+        zenBoosts.zapPaths(paths)
+        return true
     }
 
     function toggleZenCompact() {
@@ -1190,6 +1288,8 @@ ApplicationWindow {
     }
 
     function updateSelectionStatus() {
+        if (root.zapMode && root.zenLayout && zapSelection())
+            return
         if (root.fileSelectionHidden) {
             cancelSelectedSizeRequest()
             currentSelectedCount = 0
@@ -4281,6 +4381,12 @@ ApplicationWindow {
 
     Shortcut {
         sequence: "Escape"
+        enabled: root.zapMode && !root.searchMode
+        onActivated: root.zapMode = false
+    }
+
+    Shortcut {
+        sequence: "Escape"
         enabled: root.searchMode && !root.zenAddressEditing
                  && !(contextMenuLoader.item && contextMenuLoader.item.visible)
                  && !(sidebarContextMenuLoader.item && sidebarContextMenuLoader.item.visible)
@@ -4739,6 +4845,7 @@ ApplicationWindow {
                 filterPanelOpen: root.paneFilterPanelOpen(activePane)
                 currentViewMode: tabModel.activeTab ? tabModel.activeTab.viewMode : "grid"
                 onViewModeRequested: (mode) => root.setFileViewMode(mode)
+                onBoostRequested: root.openBoostPanel()
                 onSidebarToggleRequested: root.toggleSidebar()
                 onBackRequested: root.goActivePaneBack()
                 onForwardRequested: root.goActivePaneForward()
@@ -5095,6 +5202,8 @@ ApplicationWindow {
                     diskFree: root.activeDiskFree()
                     diskTotal: root.activeDiskTotal()
                     isLoading: (activePane === "secondary" ? splitFsModel : fsModel).isLoading
+                    zapRevealed: fsModel.zapRevealed
+                    onZapRevealToggled: fsModel.zapRevealed = !fsModel.zapRevealed
                     zappedCount: root.paneShowsSearchResults(activePane)
                         ? root.searchProxyForPane(activePane).zappedCount
                         : (activePane === "secondary" ? 0 : fsModel.zappedCount)

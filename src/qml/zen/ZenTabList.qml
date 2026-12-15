@@ -97,6 +97,8 @@ Item {
             required property string title
             required property string path
             readonly property bool current: index === tabModel.activeIndex
+            readonly property bool boosted: typeof boosts !== "undefined" && boosts !== null && path !== ""
+                && (boosts.revision, !!boosts.effectiveBoost(path).source)
 
             objectName: "zenTab_" + index
             width: ListView.view.width
@@ -126,7 +128,7 @@ Item {
             Text {
                 anchors.left: tabIcon.right
                 anchors.leftMargin: 10
-                anchors.right: closeButton.visible ? closeButton.left : parent.right
+                anchors.right: boostDot.visible ? boostDot.left : (closeButton.visible ? closeButton.left : parent.right)
                 anchors.rightMargin: 6
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
@@ -161,6 +163,19 @@ Item {
                     if (to >= 0 && to !== row.index)
                         tabModel.moveTab(row.index, to)
                 }
+            }
+
+            // This tab's folder has a Zen Boost.
+            IconZap {
+                id: boostDot
+                objectName: "zenTabBoostDot_" + row.index
+                visible: row.boosted
+                anchors.right: closeButton.visible ? closeButton.left : parent.right
+                anchors.rightMargin: 4
+                anchors.verticalCenter: parent.verticalCenter
+                size: 11
+                color: Theme.accent
+                Accessible.name: "Boosted"
             }
 
             Rectangle {

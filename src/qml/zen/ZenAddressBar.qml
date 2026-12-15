@@ -16,6 +16,10 @@ Item {
     readonly property string inputKind: editing ? ZenLogic.addressInputKind(input.text) : "path"
 
     signal navigateRequested(string path)
+    // The folder's Zen Boost panel (the bolt at the right end).
+    signal boostRequested()
+    readonly property bool boosted: typeof boosts !== "undefined" && boosts !== null && root.path !== ""
+        && (boosts.revision, !!boosts.effectiveBoost(root.path).source)
     signal searchRequested(string query)
     signal searchSubmitted()
     signal finished()
@@ -139,13 +143,35 @@ Item {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.leftMargin: 36
-            anchors.rightMargin: 12
+            anchors.rightMargin: 36
             anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText
             text: root.displayPath(root.path)
             color: Theme.text
             font.pointSize: Theme.fontNormal
             elide: Text.ElideMiddle
+        }
+
+        Rectangle {
+            id: boostButton
+            objectName: "zenBoostButton"
+            visible: !root.editing
+            anchors.right: parent.right
+            anchors.rightMargin: 5
+            anchors.verticalCenter: parent.verticalCenter
+            width: 28 * Theme.uiScale
+            height: width
+            radius: Theme.radiusMedium
+            color: boostHover.hovered ? Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.12) : "transparent"
+            Accessible.role: Accessible.Button
+            Accessible.name: root.boosted ? "Edit this folder's Boost" : "Boost this folder"
+            IconZap {
+                anchors.centerIn: parent
+                size: 15
+                color: root.boosted ? Theme.accent : Theme.subtext
+            }
+            HoverHandler { id: boostHover }
+            TapHandler { onTapped: root.boostRequested() }
         }
 
         TextInput {
