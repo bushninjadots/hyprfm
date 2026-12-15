@@ -15,6 +15,7 @@ Item {
     property alias topRow: topRow
     property alias addressBar: addressBar
     property alias essentials: essentials
+    property alias bottomBar: bottomBar
 
     signal widthRequested(int width)
     signal widthCommitted()
@@ -62,6 +63,11 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.topMargin: 4
+        }
+
+        ZenBottomBar {
+            id: bottomBar
+            Layout.fillWidth: true
         }
     }
 

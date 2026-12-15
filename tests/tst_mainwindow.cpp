@@ -819,6 +819,41 @@ private slots:
                  qPrintable(QStringLiteral("row at %1..%2, list height %3").arg(r.top()).arg(r.bottom()).arg(list->height())));
     }
 
+    void testZenMenuReachesClassicPlaces()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "zen");
+        QTRY_VERIFY(shown(app.item("zenSidebar")));
+        auto openMenu = [&] {
+            QQuickItem *button = app.item("zenMenuButton");
+            QVERIFY(shown(button));
+            QTest::mouseClick(app.window, Qt::LeftButton, {}, app.center(button));
+        };
+        auto pick = [&](const char *name) {
+            QQuickItem *entry = nullptr;
+            QTRY_VERIFY((entry = app.item(QString::fromLatin1(name))) && shown(entry));
+            QTest::mouseClick(app.window, Qt::LeftButton, {}, app.center(entry));
+        };
+
+        openMenu();
+        pick("zenMenu_trash");
+        QTRY_COMPARE(app.tabModel->activeTab()->currentPath(), QStringLiteral("trash:///"));
+        QTRY_VERIFY(!shown(app.item("zenMenu_trash")));   // the menu closes
+
+        openMenu();
+        pick("zenMenu_recents");
+        QTRY_VERIFY(app.window->property("isRecentsView").toBool());
+
+        openMenu();
+        pick("zenMenu_devices");   // expands the device list in place
+        QTRY_VERIFY(shown(app.item("zenMenu_settings")));
+
+        pick("zenMenu_settings");
+        QObject *panel = nullptr;
+        QTRY_VERIFY((panel = app.window->findChild<QObject *>(QStringLiteral("settingsPanel"))));
+    }
+
     void testSettingsAboutShowsVersion()
     {
         QCoreApplication::setApplicationVersion(QStringLiteral("v9.9.9-test"));

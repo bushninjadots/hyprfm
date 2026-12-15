@@ -4569,6 +4569,20 @@ ApplicationWindow {
                         { kind: "zenEssential", path: path, name: path.substring(path.lastIndexOf("/") + 1) }, position)
                     essentials.onMoveRequested: (fromPath, toPath) => root.moveZenEssential(fromPath, toPath)
                     essentials.onAddRequested: (path) => root.addZenEssential(path)
+                    bottomBar.onTrashRequested: root.navigateActivePaneTo(root.unifiedTrashPath)
+                    bottomBar.onRecentsRequested: root.setPaneRecents(root.activePane, true)
+                    bottomBar.onNetworkRequested: root.openRemoteConnectDialog()
+                    bottomBar.onSettingsRequested: root.openSettingsPanel()
+                    bottomBar.onDeviceActivated: (index, mounted, mountPoint, backend) => {
+                        if (mounted)
+                            root.navigateActivePaneTo(mountPoint)
+                        else if (backend === "mtp-missing")
+                            toast.show(runtimeFeatures.installHint("mtpDevice"), "info")
+                        else if (backend === "udisks2" && !runtimeFeatures.udisksctlAvailable)
+                            toast.show(runtimeFeatures.installHint("deviceMount"), "info")
+                        else
+                            devices.mount(index)   // the classic sidebar's onDeviceMounted navigates
+                    }
                     onWidthRequested: (width) => root.sidebarWidth = root.clampedSidebarWidth(width)
                     onWidthCommitted: config.saveSidebarWidth(root.sidebarWidth)
                 }
