@@ -119,11 +119,77 @@ QString SearchProxyModel::fileName(int row) const
     return sourceModel()->data(srcIdx, FileSystemModel::FileNameRole).toString();
 }
 
+bool SearchProxyModel::isZapped(const QModelIndex &idx) const
+{
+    if (m_zapRegexes.isEmpty() && m_zapPathSet.isEmpty())
+        return false;
+    if (!m_zapPathSet.isEmpty()
+        && m_zapPathSet.contains(sourceModel()->data(idx, FileSystemModel::FilePathRole).toString()))
+        return true;
+    const QString name = sourceModel()->data(idx, FileSystemModel::FileNameRole).toString();
+    for (const QRegularExpression &re : m_zapRegexes) {
+        if (re.match(name).hasMatch())
+            return true;
+    }
+    return false;
+}
+
+int SearchProxyModel::zappedCount() const
+{
+    if (!sourceModel() || (m_zapRegexes.isEmpty() && m_zapPathSet.isEmpty()))
+        return 0;
+    int n = 0;
+    const int rows = sourceModel()->rowCount();
+    for (int r = 0; r < rows; ++r)
+        n += isZapped(sourceModel()->index(r, 0)) ? 1 : 0;
+    return n;
+}
+
+void SearchProxyModel::setZapPatterns(const QStringList &patterns)
+{
+    if (m_zapPatterns == patterns)
+        return;
+    m_zapPatterns = patterns;
+    m_zapRegexes.clear();
+    for (const QString &p : patterns) {
+        const QString trimmed = p.trimmed();
+        if (!trimmed.isEmpty())
+            m_zapRegexes.append(QRegularExpression(QRegularExpression::wildcardToRegularExpression(trimmed),
+                                                   QRegularExpression::CaseInsensitiveOption));
+    }
+    invalidateFilter();
+    emit zapChanged();
+    emit countChanged();
+}
+
+void SearchProxyModel::setZapPaths(const QStringList &paths)
+{
+    if (m_zapPaths == paths)
+        return;
+    m_zapPaths = paths;
+    m_zapPathSet = QSet<QString>(paths.cbegin(), paths.cend());
+    invalidateFilter();
+    emit zapChanged();
+    emit countChanged();
+}
+
+void SearchProxyModel::setZapRevealed(bool revealed)
+{
+    if (m_zapRevealed == revealed)
+        return;
+    m_zapRevealed = revealed;
+    invalidateFilter();
+    emit zapChanged();
+    emit countChanged();
+}
+
 bool SearchProxyModel::filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent) const
 {
+    QModelIndex idx = sourceModel()->index(sourceRow, 0, sourceParent);
+    if (!m_zapRevealed && isZapped(idx))
+        return false;
     if (!searchActive()) return true;
 
-    QModelIndex idx = sourceModel()->index(sourceRow, 0, sourceParent);
     QString name = sourceModel()->data(idx, FileSystemModel::FileNameRole).toString();
 
     if (!m_searchQuery.isEmpty() && !matchesText(name))

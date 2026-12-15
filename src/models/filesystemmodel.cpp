@@ -1461,6 +1461,81 @@ void FileSystemModel::setShowHidden(bool show)
     emit showHiddenChanged();
 }
 
+QString FileSystemModel::childPath(const QString &name) const
+{
+    return m_rootPath.endsWith(QLatin1Char('/')) ? m_rootPath + name : m_rootPath + QLatin1Char('/') + name;
+}
+
+bool FileSystemModel::isZapped(const QString &name, const QString &path) const
+{
+    if (m_zapPathSet.contains(path))
+        return true;
+    for (const QRegularExpression &re : m_zapRegexes) {
+        if (re.match(name).hasMatch())
+            return true;
+    }
+    return false;
+}
+
+void FileSystemModel::setZappedCount(int count)
+{
+    if (m_zappedCount == count)
+        return;
+    m_zappedCount = count;
+    emit zappedCountChanged();
+}
+
+void FileSystemModel::setZapPatterns(const QStringList &patterns)
+{
+    if (m_zapPatterns == patterns)
+        return;
+    m_zapPatterns = patterns;
+    m_zapRegexes.clear();
+    for (const QString &p : patterns) {
+        const QString trimmed = p.trimmed();
+        if (!trimmed.isEmpty())
+            m_zapRegexes.append(QRegularExpression(QRegularExpression::wildcardToRegularExpression(trimmed),
+                                                   QRegularExpression::CaseInsensitiveOption));
+    }
+    if (!m_rootPath.isEmpty())
+        reload();
+    emit zapChanged();
+}
+
+void FileSystemModel::setZapPaths(const QStringList &paths)
+{
+    if (m_zapPaths == paths)
+        return;
+    m_zapPaths = paths;
+    m_zapPathSet = QSet<QString>(paths.cbegin(), paths.cend());
+    if (!m_rootPath.isEmpty())
+        reload();
+    emit zapChanged();
+}
+
+void FileSystemModel::setZapRevealed(bool revealed)
+{
+    if (m_zapRevealed == revealed)
+        return;
+    m_zapRevealed = revealed;
+    if (!m_rootPath.isEmpty() && zapActive())
+        reload();
+    emit zapChanged();
+}
+
+bool FileSystemModel::isZappedRow(int row) const
+{
+    if (!zapActive() || row < 0 || row >= rowCount() || isTrashRoot())
+        return false;
+    if (isRemoteRoot()) {
+        const QVariantMap &entry = m_remoteEntries.at(row);
+        return isZapped(entry.value(QStringLiteral("fileName")).toString(),
+                        entry.value(QStringLiteral("filePath")).toString());
+    }
+    const QString &name = m_entries.at(row).name;
+    return isZapped(name, childPath(name));
+}
+
 void FileSystemModel::setHiddenLast(bool last)
 {
     if (m_hiddenLast == last)
@@ -1827,6 +1902,21 @@ void FileSystemModel::applyLocalReload(LocalReloadResult result, bool tryDiff)
 
     setLoadError(result.error);
 
+    int zapped = 0;
+    if (zapActive()) {
+        for (auto it = result.entries.begin(); it != result.entries.end();) {
+            if (isZapped(it->name, childPath(it->name))) {
+                ++zapped;
+                if (!m_zapRevealed) {
+                    it = result.entries.erase(it);
+                    continue;
+                }
+            }
+            ++it;
+        }
+    }
+    setZappedCount(zapped);
+
     if (tryDiff && m_sortColumn != QStringLiteral("rating") && applyLocalDiff(result.entries)) {
         setIsLoading(false);
         return;
@@ -2030,6 +2120,22 @@ void FileSystemModel::applyRemoteReload(const QString &rootPath, const QByteArra
 
         return m_sortAscending ? comparison < 0 : comparison > 0;
     });
+
+    int zapped = 0;
+    if (zapActive()) {
+        for (auto it = entries.begin(); it != entries.end();) {
+            if (isZapped(it->value(QStringLiteral("fileName")).toString(),
+                         it->value(QStringLiteral("filePath")).toString())) {
+                ++zapped;
+                if (!m_zapRevealed) {
+                    it = entries.erase(it);
+                    continue;
+                }
+            }
+            ++it;
+        }
+    }
+    setZappedCount(zapped);
 
     int files = 0;
     int folders = 0;

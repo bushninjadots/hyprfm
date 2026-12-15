@@ -16,6 +16,28 @@ private slots:
         QStandardPaths::setTestModeEnabled(true);
     }
 
+    void testZapFiltersSearchResults()
+    {
+        TestDir dir;
+        dir.createFile("a.log");
+        dir.createFile("b.txt");
+        dir.createFile("c.txt");
+        FileSystemModel source;
+        source.setSynchronousReload(true);
+        source.setRootPath(dir.path());
+        SearchProxyModel proxy;
+        proxy.setSourceModel(&source);
+        proxy.setZapPatterns({"*.LOG"});
+        QCOMPARE(proxy.rowCount(), 2);
+        proxy.setZapPaths({dir.path() + "/b.txt"});
+        QCOMPARE(proxy.rowCount(), 1);
+        QCOMPARE(proxy.zappedCount(), 2);
+        proxy.setSearchQuery("txt");
+        QCOMPARE(proxy.rowCount(), 1);
+        proxy.setZapRevealed(true);
+        QCOMPARE(proxy.rowCount(), 2);
+    }
+
     void testSubstringFilter()
     {
         TestDir dir;

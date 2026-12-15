@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QAbstractListModel>
+#include <QRegularExpression>
 #include <QFileSystemWatcher>
 #include <QTimer>
 #include <QFileInfo>
@@ -26,6 +27,12 @@ class FileSystemModel : public QAbstractListModel
     Q_OBJECT
     Q_PROPERTY(QString rootPath READ rootPath NOTIFY rootPathChanged)
     Q_PROPERTY(bool showHidden READ showHidden WRITE setShowHidden NOTIFY showHiddenChanged)
+    // Zen Boosts "zap": names (case-insensitive globs) and paths left out of
+    // the listing — hidden from view only, never touched on disk.
+    Q_PROPERTY(QStringList zapPatterns READ zapPatterns WRITE setZapPatterns NOTIFY zapChanged)
+    Q_PROPERTY(QStringList zapPaths READ zapPaths WRITE setZapPaths NOTIFY zapChanged)
+    Q_PROPERTY(bool zapRevealed READ zapRevealed WRITE setZapRevealed NOTIFY zapChanged)
+    Q_PROPERTY(int zappedCount READ zappedCount NOTIFY zappedCountChanged)
     Q_PROPERTY(int fileCount READ fileCount NOTIFY countsChanged)
     Q_PROPERTY(int folderCount READ folderCount NOTIFY countsChanged)
     // Space on the filesystem holding rootPath, or -1 where a filesystem is
@@ -83,6 +90,15 @@ public:
 
     QString rootPath() const;
     bool showHidden() const;
+    QStringList zapPatterns() const { return m_zapPatterns; }
+    void setZapPatterns(const QStringList &patterns);
+    QStringList zapPaths() const { return m_zapPaths; }
+    void setZapPaths(const QStringList &paths);
+    bool zapRevealed() const { return m_zapRevealed; }
+    void setZapRevealed(bool revealed);
+    int zappedCount() const { return m_zappedCount; }
+    // True for a row that is only listed because zapped items are revealed.
+    Q_INVOKABLE bool isZappedRow(int row) const;
     int fileCount() const;
     int folderCount() const;
     bool isLoading() const;
@@ -130,6 +146,8 @@ public:
 signals:
     void rootPathChanged();
     void showHiddenChanged();
+    void zapChanged();
+    void zappedCountChanged();
     void countsChanged();
     void isLoadingChanged();
     void loadErrorChanged();
@@ -237,6 +255,16 @@ private:
     QString m_rootPath;
     QString m_entryPrefix;  // m_rootPath as an absolute path ending in '/'
     bool m_showHidden = false;
+    QStringList m_zapPatterns;
+    QList<QRegularExpression> m_zapRegexes;
+    QStringList m_zapPaths;
+    QSet<QString> m_zapPathSet;
+    bool m_zapRevealed = false;
+    int m_zappedCount = 0;
+    bool zapActive() const { return !m_zapRegexes.isEmpty() || !m_zapPathSet.isEmpty(); }
+    bool isZapped(const QString &name, const QString &path) const;
+    QString childPath(const QString &name) const;
+    void setZappedCount(int count);
     bool m_hiddenLast = false;
     QList<Entry> m_entries;
     QList<QVariantMap> m_remoteEntries;

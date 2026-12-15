@@ -22,6 +22,47 @@ class TestFileSystemModel : public QObject
     Q_OBJECT
 
 private slots:
+
+    void testZapPatternHidesCaseInsensitive()
+    {
+        TestDir dir;
+        dir.createFile("a.log");
+        dir.createFile("B.LOG");
+        dir.createFile("keep.txt");
+        FileSystemModel model;
+        model.setSynchronousReload(true);
+        model.setRootPath(dir.path());
+        QCOMPARE(model.rowCount(), 3);
+        model.setZapPatterns({"*.log"});
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(model.zappedCount(), 2);
+        QCOMPARE(model.fileCount(), 1);
+        QVERIFY(QFile::exists(dir.path() + "/a.log"));   // hidden, never touched
+    }
+
+    void testZapPathsHideAndReveal()
+    {
+        TestDir dir;
+        dir.createFile("one.txt");
+        dir.createFile("two.txt");
+        FileSystemModel model;
+        model.setSynchronousReload(true);
+        model.setRootPath(dir.path());
+        model.setZapPaths({dir.path() + "/one.txt"});
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(model.zappedCount(), 1);
+        model.setZapRevealed(true);
+        QCOMPARE(model.rowCount(), 2);
+        QCOMPARE(model.zappedCount(), 1);
+        int zappedRows = 0;
+        for (int r = 0; r < model.rowCount(); ++r)
+            zappedRows += model.isZappedRow(r) ? 1 : 0;
+        QCOMPARE(zappedRows, 1);
+        model.setZapRevealed(false);
+        model.setZapPaths({});
+        QCOMPARE(model.rowCount(), 2);
+        QCOMPARE(model.zappedCount(), 0);
+    }
     // Knowledge rows are fetched only after a view reads a knowledge role.
     void testKnowledgeCacheIsAsyncDemandDrivenAndRejectsStaleBatches()
     {
