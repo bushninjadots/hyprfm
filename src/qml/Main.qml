@@ -185,6 +185,9 @@ ApplicationWindow {
     // fills the window; the window edge, or Ctrl+L, brings it back. Narrow
     // windows go compact instead of losing the sidebar.
     property bool zenCompact: false
+    // Focus Boost: the card's toolbar hides too (set by zenBoosts).
+    property bool zenFocusMode: false
+    readonly property bool zenBoostActive: zenBoosts.boosted
     readonly property bool zenEffectiveCompact: zenLayout && (zenCompact || windowTooNarrowForSidebar)
     readonly property bool zenSidebarShown: ZenLogic.compactSidebarVisible({
         compact: zenEffectiveCompact,
@@ -195,6 +198,18 @@ ApplicationWindow {
         hovered: !!zenSidebarLoader.item && zenSidebarLoader.item.engaged,
         keyboardReveal: zenAddressEditing
     })
+
+    // Zen Boosts for the active tab's folder (primary pane).
+    Zen.ZenBoostController {
+        id: zenBoosts
+        objectName: "zenBoostController"
+        window: root
+        active: root.zenLayout
+        path: tabModel.activeTab ? tabModel.activeTab.currentPath : ""
+        tab: tabModel.activeTab
+        listing: fsModel
+        searchResults: searchProxy
+    }
 
     function toggleZenCompact() {
         zenCompact = !zenCompact
@@ -4699,6 +4714,7 @@ ApplicationWindow {
                 objectName: "toolbar"
                 z: 5
                 Layout.fillWidth: true
+                visible: !(root.zenLayout && root.zenFocusMode)
                 zenMode: root.zenLayout
                 focusSearchOnOpen: !root.zenAddressEditing
                 window: root
@@ -5079,6 +5095,9 @@ ApplicationWindow {
                     diskFree: root.activeDiskFree()
                     diskTotal: root.activeDiskTotal()
                     isLoading: (activePane === "secondary" ? splitFsModel : fsModel).isLoading
+                    zappedCount: root.paneShowsSearchResults(activePane)
+                        ? root.searchProxyForPane(activePane).zappedCount
+                        : (activePane === "secondary" ? 0 : fsModel.zappedCount)
                 }
             }
         }

@@ -45,6 +45,7 @@
 #include "services/searchservice.h"
 #include "services/sessionstate.h"
 #include "services/booststore.h"
+#include "services/uifontoverride.h"
 #include "services/themeloader.h"
 #include "services/undomanager.h"
 
@@ -134,6 +135,7 @@ class TestMainWindow : public QObject
             ctx->setContextProperty("config", config);
             ctx->setContextProperty("theme", theme);
             ctx->setContextProperty("boosts", boosts);
+            ctx->setContextProperty("uiFont", new UiFontOverride(&owner));
             ctx->setContextProperty("tabModel", tabModel);
             ctx->setContextProperty("bookmarks", bookmarks);
             ctx->setContextProperty("fileOps", fileOps);
@@ -1161,6 +1163,170 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(panel, "resetToDefaults"));
         QCOMPARE(panel->property("draftZenBorderColor").toString(), QString());
         QCOMPARE(panel->property("draftZenBorderWidth").toInt(), 1);
+    }
+
+    // ── Zen Boosts: applied on entering a folder, restored on leaving ──
+    static QObject *themeOf(App &app)
+    {
+        return app.engine.singletonInstance<QObject *>("HyprFM", "Theme");
+    }
+    static QColor accentOf(App &app)
+    {
+        return themeOf(app)->property("accent").value<QColor>();
+    }
+    static void go(App &app, const QString &path)
+    {
+        app.tabModel->activeTab()->navigateTo(path);
+    }
+    static QString mkdirs(const QTemporaryDir &dir, const QString &rel)
+    {
+        const QString p = dir.path() + "/" + rel;
+        QDir().mkpath(p);
+        return QFileInfo(p).canonicalFilePath();
+    }
+
+    void testBoostTintAppliesAndClears()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "zen");
+        QTemporaryDir dir;
+        const QString boosted = mkdirs(dir, "boosted"), plain = mkdirs(dir, "plain");
+        app.boosts->setBoost(boosted, {{"tint", "#ff0000"}, {"tintStrength", 1.0}, {"borderColor", "#00ff00"}});
+        go(app, plain);
+        QTRY_COMPARE(app.window->property("zenBoostActive").toBool(), false);
+        const QColor original = accentOf(app);
+        go(app, boosted);
+        QTRY_VERIFY(app.window->property("zenBoostActive").toBool());
+        QTRY_VERIFY(accentOf(app) != original);
+        QTRY_COMPARE(accentOf(app).red(), 255);   // after the colour fade
+        QCOMPARE(themeOf(app)->property("zenBorder").value<QColor>(), QColor("#00ff00"));
+        go(app, plain);
+        QTRY_COMPARE(accentOf(app), original);
+        QTRY_VERIFY(themeOf(app)->property("zenBorder").value<QColor>() != QColor("#00ff00"));
+    }
+
+    void testBoostInheritedBySubfolder()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "zen");
+        QTemporaryDir dir;
+        const QString parent = mkdirs(dir, "p"), child = mkdirs(dir, "p/c/d");
+        app.boosts->setBoost(parent, {{"tint", "#ff0000"}, {"tintStrength", 1.0}});
+        go(app, child);
+        QTRY_VERIFY(app.window->property("zenBoostActive").toBool());
+        QObject *ctl = app.window->findChild<QObject *>("zenBoostController");
+        QVERIFY(ctl);
+        QCOMPARE(ctl->property("sourcePath").toString(), parent);
+        QTRY_COMPARE(accentOf(app).red(), 255);
+    }
+
+    void testBoostLayoutRestoredOnLeave()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "zen");
+        QTemporaryDir dir;
+        const QString boosted = mkdirs(dir, "b"), plain = mkdirs(dir, "q");
+        go(app, plain);
+        auto *tab = app.tabModel->activeTab();
+        QTRY_COMPARE(tab->currentPath(), plain);
+        const QString view = tab->viewMode();
+        const QString other = view == QStringLiteral("detailed") ? QStringLiteral("grid") : QStringLiteral("detailed");
+        app.boosts->setBoost(boosted, {{"viewMode", other}, {"sortBy", "size"}, {"sortAscending", false}});
+        const QString sortBefore = tab->sortBy();
+        go(app, boosted);
+        QTRY_COMPARE(tab->viewMode(), other);
+        QTRY_COMPARE(tab->sortBy(), QStringLiteral("size"));
+        QCOMPARE(tab->sortAscending(), false);
+        go(app, plain);
+        QTRY_COMPARE(tab->viewMode(), view);
+        QTRY_COMPARE(tab->sortBy(), sortBefore);
+    }
+
+    void testBoostFocusRestoresCompact()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "zen");
+        QTemporaryDir dir;
+        const QString boosted = mkdirs(dir, "f"), plain = mkdirs(dir, "g");
+        app.boosts->setBoost(boosted, {{"focus", true}});
+        go(app, plain);
+        QTRY_VERIFY(shown(app.item("toolbar")));
+        QCOMPARE(app.window->property("zenCompact").toBool(), false);
+        go(app, boosted);
+        QTRY_COMPARE(app.window->property("zenCompact").toBool(), true);
+        QTRY_VERIFY(!app.item("toolbar")->isVisible());
+        go(app, plain);
+        QTRY_COMPARE(app.window->property("zenCompact").toBool(), false);
+        QTRY_VERIFY(shown(app.item("toolbar")));
+    }
+
+    void testBoostZapHidesAndCounts()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "zen");
+        QTemporaryDir dir;
+        const QString boosted = mkdirs(dir, "z");
+        for (const char *name : {"keep.txt", "junk.log"}) {
+            QFile f(boosted + "/" + name);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+        }
+        app.boosts->setBoost(boosted, {{"zapPatterns", QStringList{"*.LOG"}}});
+        go(app, boosted);
+        auto *fs = app.engine.rootContext()->contextProperty("fsModel").value<QAbstractItemModel *>();
+        QVERIFY(fs);
+        QTRY_COMPARE(fs->rowCount(), 1);
+        QQuickItem *zapped = nullptr;
+        QTRY_VERIFY((zapped = app.item("statusZapped")) && zapped->isVisible());
+        QVERIFY2(zapped->property("text").toString().contains("1 zapped"), qPrintable(zapped->property("text").toString()));
+        go(app, dir.path());
+        QTRY_VERIFY(!app.item("statusZapped")->isVisible());
+        QCOMPARE(fs->property("zapPatterns").toStringList(), QStringList());
+    }
+
+    void testBoostIgnoredInClassic()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "classic");
+        QTemporaryDir dir;
+        const QString boosted = mkdirs(dir, "c"), plain = mkdirs(dir, "d");
+        go(app, plain);
+        QTest::qWait(100);
+        const QColor original = accentOf(app);
+        app.boosts->setBoost(boosted, {{"tint", "#ff0000"}, {"tintStrength", 1.0}, {"focus", true}});
+        go(app, boosted);
+        QTest::qWait(200);
+        QCOMPARE(app.window->property("zenBoostActive").toBool(), false);
+        QCOMPARE(accentOf(app), original);
+        // Switching to Zen applies it; back to classic clears it again.
+        setLayout(app, "zen");
+        QTRY_COMPARE(accentOf(app).red(), 255);
+        setLayout(app, "classic");
+        QTRY_COMPARE(accentOf(app), original);
+        QTRY_COMPARE(app.window->property("zenCompact").toBool(), false);
+    }
+
+    void testBoostFontOverride()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "zen");
+        QTemporaryDir dir;
+        const QString boosted = mkdirs(dir, "t"), plain = mkdirs(dir, "u");
+        app.boosts->setBoost(boosted, {{"fontFamily", "Serif"}, {"textScale", 1.25}});
+        QObject *uiFont = app.engine.rootContext()->contextProperty("uiFont").value<QObject *>();
+        QVERIFY(uiFont);
+        go(app, boosted);
+        QTRY_COMPARE(uiFont->property("family").toString(), QStringLiteral("Serif"));
+        QCOMPARE(uiFont->property("scale").toDouble(), 1.25);
+        go(app, plain);
+        QTRY_COMPARE(uiFont->property("family").toString(), QString());
+        QCOMPARE(uiFont->property("scale").toDouble(), 1.0);
     }
 
     void testSettingsAboutShowsVersion()

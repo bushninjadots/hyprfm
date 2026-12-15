@@ -31,6 +31,8 @@ Rectangle {
     property real diskFree: -1
     property real diskTotal: -1
     property bool isLoading: false
+    // Files a Zen Boost's Zap hides here.
+    property int zappedCount: 0
 
     // A local directory lists in a few milliseconds, so showing the spinner the
     // moment a load starts only flashes the item count off and straight back on
@@ -149,6 +151,15 @@ Rectangle {
             visible: statusBar.selectedCount > 0
             text: statusBar.selectedCount + " selected" + (statusBar.selectedSize ? " \u2014 " + statusBar.selectedSize : "")
             color: statusBar.selectedSizePending ? Theme.accent : Theme.subtext
+            font.pointSize: Theme.fontSmall
+            verticalAlignment: Text.AlignVCenter
+        }
+
+        Text {
+            objectName: "statusZapped"
+            visible: statusBar.zappedCount > 0
+            text: statusBar.zappedCount + " zapped"
+            color: Theme.subtext
             font.pointSize: Theme.fontSmall
             verticalAlignment: Text.AlignVCenter
         }

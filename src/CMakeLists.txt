@@ -23,6 +23,7 @@ set(HYPRFM_SOURCES
     services/searchservice.cpp
     services/undomanager.cpp
     services/booststore.cpp
+    services/uifontoverride.cpp
     services/previewservice.cpp
     services/diskusageservice.cpp
     services/remoteaccessservice.cpp
@@ -118,6 +119,7 @@ list(APPEND hyprfm_qml_module_args
         qml/zen/ZenLogic.mjs
         qml/zen/ZenBackdrop.qml
         qml/zen/ZenSidebar.qml
+        qml/zen/ZenBoostController.qml
         qml/zen/ZenTopRow.qml
         qml/zen/ZenAddressBar.qml
         qml/zen/ZenEssentials.qml

@@ -64,6 +64,7 @@
 #include "services/gitstatusservice.h"
 #include "services/sessionstate.h"
 #include "services/booststore.h"
+#include "services/uifontoverride.h"
 #include "providers/thumbnailprovider.h"
 #include "providers/iconprovider.h"
 #include "providers/pdfpreviewprovider.h"
@@ -886,8 +887,20 @@ int main(int argc, char *argv[])
     // Create backend instances
     ConfigManager *config = new ConfigManager(configPath, &app, themeDirs, desktopDark);
     mark("ConfigManager loaded");
-    app.setFont(resolveUiFont(config->fontFamily()));
-    new UiFontGuard(&app, [&]() { return resolveUiFont(config->fontFamily()); });
+    // A Zen Boost can swap the UI font and scale it while its folder is open.
+    auto *uiFontOverride = new UiFontOverride(&app);
+    auto desiredUiFont = [&, uiFontOverride]() {
+        QFont font = resolveUiFont(uiFontOverride->family().isEmpty() ? config->fontFamily()
+                                                                       : uiFontOverride->family());
+        if (!qFuzzyCompare(uiFontOverride->scale(), 1.0) && font.pointSizeF() > 0)
+            font.setPointSizeF(font.pointSizeF() * uiFontOverride->scale());
+        return font;
+    };
+    app.setFont(desiredUiFont());
+    new UiFontGuard(&app, desiredUiFont);
+    QObject::connect(uiFontOverride, &UiFontOverride::changed, &app, [&app, desiredUiFont]() {
+        app.setFont(desiredUiFont());
+    });
     if (timingEnabled) {
         const QFont uiFont = app.font();
         qDebug().nospace() << "[startup] ui font " << uiFont.family() << ' '
@@ -938,10 +951,10 @@ int main(int argc, char *argv[])
     config->setShowWindowControlsDefault(runtimeFeatures->useIntegratedWindowControls());
 
     // Keep the live UI in sync with persisted config values.
-    QObject::connect(config, &ConfigManager::configChanged, [=, &app, &resolveUiFont]() {
+    QObject::connect(config, &ConfigManager::configChanged, [=, &app]() {
         theme->loadTheme(config->theme(), themeDirs);
         bookmarks->setBookmarks(config->bookmarks(), config->bookmarkNames(), config->savedSplits());
-        app.setFont(resolveUiFont(config->fontFamily()));
+        app.setFont(desiredUiFont());
     });
 
     // Connect lastWindowClosed to quit
@@ -1005,6 +1018,7 @@ int main(int argc, char *argv[])
     QQmlContext *shared = engine.rootContext();
     shared->setContextProperty("config", config);
     shared->setContextProperty("theme", theme);
+    shared->setContextProperty("uiFont", uiFontOverride);
     shared->setContextProperty("boosts", new BoostStore(configDir + "/boosts.json", &app));
     shared->setContextProperty("bookmarks", bookmarks);
     shared->setContextProperty("fileOps", fileOps);
