@@ -107,6 +107,7 @@ const ShortcutSpec kShortcutSpecs[] = {
     {"properties", "Properties"},
     {"path_bar", "Focus Path Bar"},
     {"toggle_sidebar", "Toggle Sidebar"},
+    {"toggle_compact", "Toggle Compact Mode"},
     {"split_view", "Toggle Split View"},
     {"toggle_terminal", "Toggle Terminal Panel"},
     {"focus_next_pane", "Focus Next Pane"},
@@ -216,6 +217,49 @@ QStringList iconSearchDirs()
 // don't resolve to a real directory are dropped instead of shipping a
 // bookmark that opens an empty view. Pictures and Downloads are left out:
 // the sidebar's quick-access section already lists them.
+QString expandHomePath(const QString &path)
+{
+    const QString trimmed = path.trimmed();
+    if (trimmed == QLatin1String("~"))
+        return QDir::homePath();
+    if (trimmed.startsWith(QLatin1String("~/")))
+        return QDir::homePath() + trimmed.mid(1);
+    return trimmed;
+}
+
+QString homeRelativePath(const QString &path)
+{
+    const QString home = QDir::homePath();
+    if (path == home)
+        return QStringLiteral("~");
+    if (path.startsWith(home + QLatin1Char('/')))
+        return QStringLiteral("~") + path.mid(home.size());
+    return path;
+}
+
+QStringList normalizedEssentials(const QStringList &paths)
+{
+    QStringList out;
+    for (const QString &path : paths) {
+        const QString expanded = expandHomePath(path);
+        if (!expanded.isEmpty() && !out.contains(expanded))
+            out.append(expanded);
+    }
+    return out;
+}
+
+QStringList defaultZenEssentials()
+{
+    const QString h = QDir::homePath();
+    return {h, h + QStringLiteral("/Downloads"), h + QStringLiteral("/Documents"),
+            h + QStringLiteral("/Pictures")};
+}
+
+bool validLayout(const QString &layout)
+{
+    return layout == QLatin1String("classic") || layout == QLatin1String("zen");
+}
+
 QStringList defaultBookmarkPaths()
 {
     QStringList paths = {
@@ -265,6 +309,7 @@ QMap<QString, QString> ConfigManager::s_defaultShortcuts = {
     {"properties", "Alt+Return"},
     {"path_bar", "Ctrl+L"},
     {"toggle_sidebar", "F9"},
+    {"toggle_compact", "Ctrl+Alt+C"},
     {"split_view", "F3"},
     {"toggle_terminal", "F4"},
     {"focus_next_pane", "F6"},
@@ -439,6 +484,10 @@ void ConfigManager::setDefaults()
     m_sortAscending = true;
     m_rememberSortPerFolder = true;
     m_sidebarPosition = "left";
+    m_layout = QStringLiteral("classic");
+    m_zenEssentials = defaultZenEssentials();
+    m_zenCompactOnStart = false;
+    m_zenShowStatusBar = true;
     m_sidebarWidth = 200;
     m_dependencyStartupCheck = true;
     m_sidebarVisible = true;
@@ -587,6 +636,22 @@ void ConfigManager::loadConfig()
 
         if (auto v = config["sidebar"]["position"].value<std::string>())
             m_sidebarPosition = QString::fromStdString(*v);
+        if (auto v = config["general"]["layout"].value<std::string>()) {
+            const QString layout = QString::fromStdString(*v).trimmed().toLower();
+            if (validLayout(layout))
+                m_layout = layout;
+        }
+        if (auto arr = config["zen"]["essentials"].as_array()) {
+            QStringList paths;
+            for (const auto &item : *arr)
+                if (auto s = item.value<std::string>())
+                    paths.append(QString::fromStdString(*s));
+            m_zenEssentials = normalizedEssentials(paths);
+        }
+        if (auto v = config["zen"]["compact_on_start"].value<bool>())
+            m_zenCompactOnStart = *v;
+        if (auto v = config["zen"]["show_status_bar"].value<bool>())
+            m_zenShowStatusBar = *v;
         if (auto v = config["sidebar"]["width"].value<int64_t>())
             m_sidebarWidth = static_cast<int>(*v);
         if (auto v = config["sidebar"]["visible"].value<bool>())
@@ -868,6 +933,11 @@ default_view = "grid"
 # Split view orientation when opening a folder in split: "vertical" | "horizontal"
 split_orientation = "vertical"
 
+# Window layout: "classic" (toolbar with tabs, sidebar with places) or "zen"
+# (Zen Browser style: one sidebar with address bar, Essentials and vertical
+# tabs beside a floating content card).
+layout = "classic"
+
 show_hidden = false
 
 # Sort hidden files after the others (folders and files each keep their own
@@ -931,6 +1001,14 @@ auto_hide_width = 700
 # Quick-access entries to hide. Valid names:
 # "Home", "Recents", "Trash", "Network", "Pictures", "Downloads"
 hidden_quick_access = []
+
+[zen]
+# Folders in the Zen layout's Essentials grid, in order.
+essentials = ["~", "~/Downloads", "~/Documents", "~/Pictures"]
+# Start in compact mode (sidebar hidden; hover the window edge to show it).
+compact_on_start = false
+# Show the status bar under the content card.
+show_status_bar = true
 
 [appearance]
 # Corner radii in pixels.
@@ -1057,6 +1135,7 @@ current_fraction = 0.5
 # properties        = "Alt+Return"
 # path_bar          = "Ctrl+L"
 # toggle_sidebar    = "F9"
+# toggle_compact    = "Ctrl+Alt+C"   (Zen layout: hide the sidebar, hover the edge to show it)
 # split_view        = "F3"
 # toggle_terminal   = "F4"
 # focus_next_pane   = "F6"
@@ -1625,8 +1704,31 @@ void ConfigManager::saveSettings(const QVariantMap &settings)
         general.insert_or_assign("remember_sort_per_folder", m_rememberSortPerFolder);
     }
 
+    if (settings.contains("layout")) {
+        const QString layout = settings.value("layout").toString().trimmed().toLower();
+        if (validLayout(layout)) {
+            m_layout = layout;
+            general.insert_or_assign("layout", layout.toStdString());
+        }
+    }
+
     if (!general.empty())
         config.insert_or_assign("general", std::move(general));
+
+    if (settings.contains("zenCompactOnStart") || settings.contains("zenShowStatusBar")) {
+        toml::table zen;
+        if (auto existingZen = config["zen"].as_table())
+            zen = *existingZen;
+        if (settings.contains("zenCompactOnStart")) {
+            m_zenCompactOnStart = settings.value("zenCompactOnStart").toBool();
+            zen.insert_or_assign("compact_on_start", m_zenCompactOnStart);
+        }
+        if (settings.contains("zenShowStatusBar")) {
+            m_zenShowStatusBar = settings.value("zenShowStatusBar").toBool();
+            zen.insert_or_assign("show_status_bar", m_zenShowStatusBar);
+        }
+        config.insert_or_assign("zen", std::move(zen));
+    }
 
     toml::table sidebar;
     if (auto existingSidebar = config["sidebar"].as_table())
@@ -2046,4 +2148,43 @@ void ConfigManager::saveBookmarks(const QStringList &paths, const QVariantMap &n
 void ConfigManager::saveSidebarWidth(int width)
 {
     saveSettings(QVariantMap{{"sidebarWidth", width}});
+}
+
+void ConfigManager::saveZenEssentials(const QStringList &paths)
+{
+    const bool wasWatchingConfig = m_watcher.files().contains(m_configPath);
+    if (wasWatchingConfig)
+        m_watcher.removePath(m_configPath);
+
+    // One that does not parse is left alone: writing would replace the
+    // user's whole file with this table.
+    toml::table config;
+    if (QFile::exists(m_configPath)) {
+        try {
+            config = toml::parse_file(m_configPath.toStdString());
+        } catch (...) {
+            qWarning("config.toml does not parse; essentials not saved");
+            if (wasWatchingConfig)
+                m_watcher.addPath(m_configPath);
+            return;
+        }
+    }
+
+    m_zenEssentials = normalizedEssentials(paths);
+    toml::table zen;
+    if (auto existingZen = config["zen"].as_table())
+        zen = *existingZen;
+    toml::array essentials;
+    for (const QString &path : m_zenEssentials)
+        essentials.push_back(homeRelativePath(path).toStdString());
+    zen.insert_or_assign("essentials", std::move(essentials));
+    config.insert_or_assign("zen", std::move(zen));
+
+    writeConfigDocument(m_configPath, config);
+
+    if (QFile::exists(m_configPath)) {
+        m_configModified = QFileInfo(m_configPath).lastModified();
+        m_watcher.addPath(m_configPath);
+    }
+    emit configChanged();
 }

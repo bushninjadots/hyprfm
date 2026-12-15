@@ -316,6 +316,10 @@ private slots:
         QCOMPARE(fromTemplate.millerFractions(), defaults.millerFractions());
         QCOMPARE(fromTemplate.bookmarks(), defaults.bookmarks());
         QCOMPARE(fromTemplate.shortcutMap(), defaults.shortcutMap());
+        QCOMPARE(fromTemplate.layout(), defaults.layout());
+        QCOMPARE(fromTemplate.zenEssentials(), defaults.zenEssentials());
+        QCOMPARE(fromTemplate.zenCompactOnStart(), defaults.zenCompactOnStart());
+        QCOMPARE(fromTemplate.zenShowStatusBar(), defaults.zenShowStatusBar());
     }
 
     void testFirstRunSeedsDocumentedConfigAndSample()
@@ -349,6 +353,107 @@ private slots:
         QVERIFY(QFile::exists(path + ".sample"));   // the reference is still refreshed
     }
 
+    void testLayoutDefaultsToClassicAndRejectsUnknown()
+    {
+        QTemporaryDir dir;
+        ConfigManager mgr(dir.path() + "/config.toml");
+        QCOMPARE(mgr.layout(), QString("classic"));
+        QCOMPARE(mgr.zenCompactOnStart(), false);
+        QCOMPARE(mgr.zenShowStatusBar(), true);
+
+        const QString badPath = dir.path() + "/b.toml";
+        QFile f(badPath);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("[general]\nlayout = \"sideways\"\n");
+        f.close();
+        ConfigManager bad(badPath);
+        QCOMPARE(bad.layout(), QString("classic"));
+    }
+
+    void testZenSettingsRoundTrip()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.path() + "/config.toml";
+        ConfigManager mgr(path);
+        QSignalSpy spy(&mgr, &ConfigManager::configChanged);
+        mgr.saveSettings({{"layout", "zen"}, {"zenCompactOnStart", true}, {"zenShowStatusBar", false}});
+        QVERIFY(spy.count() >= 1);
+        QCOMPARE(mgr.layout(), QString("zen"));
+        ConfigManager again(path);
+        QCOMPARE(again.layout(), QString("zen"));
+        QCOMPARE(again.zenCompactOnStart(), true);
+        QCOMPARE(again.zenShowStatusBar(), false);
+        QCOMPARE(again.sidebarPosition(), QString("left"));
+        // An unknown layout from the settings panel is ignored.
+        mgr.saveSettings({{"layout", "sideways"}});
+        QCOMPARE(mgr.layout(), QString("zen"));
+    }
+
+    void testZenEssentialsDefaultAndSave()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.path() + "/config.toml";
+        ConfigManager mgr(path);
+        const QString h = QDir::homePath();
+        QCOMPARE(mgr.zenEssentials(),
+                 QStringList({h, h + "/Downloads", h + "/Documents", h + "/Pictures"}));
+        const QStringList bookmarksBefore = mgr.bookmarks();
+        QSignalSpy spy(&mgr, &ConfigManager::configChanged);
+        mgr.saveZenEssentials({"~/Projects", h + "/Music", "~/Projects", ""});
+        QVERIFY(spy.count() >= 1);
+        QCOMPARE(mgr.zenEssentials(), QStringList({h + "/Projects", h + "/Music"}));
+        ConfigManager again(path);
+        QCOMPARE(again.zenEssentials(), QStringList({h + "/Projects", h + "/Music"}));
+        QCOMPARE(again.bookmarks(), bookmarksBefore);
+    }
+
+    void testZenEssentialsNotSavedOverBrokenConfig()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.path() + "/config.toml";
+        ConfigManager mgr(path);
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const QByteArray broken = "[general]\ntheme = \"unterminated\n";
+        file.write(broken);
+        file.close();
+        QTest::ignoreMessage(QtWarningMsg, "config.toml does not parse; essentials not saved");
+        mgr.saveZenEssentials({"~/Projects"});
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), broken);
+    }
+
+    void testZenKeysResetOnReload()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.path() + "/config.toml";
+        auto write = [&](const QByteArray &text) {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            f.write(text);
+        };
+        write("[general]\nlayout = \"zen\"\n[zen]\ncompact_on_start = true\nshow_status_bar = false\n"
+              "essentials = [\"~/Music\"]\n");
+        ConfigManager mgr(path);
+        QCOMPARE(mgr.layout(), QString("zen"));
+        QCOMPARE(mgr.zenEssentials(), QStringList({QDir::homePath() + "/Music"}));
+        write("[general]\n");
+        mgr.reload();
+        QCOMPARE(mgr.layout(), QString("classic"));
+        QCOMPARE(mgr.zenCompactOnStart(), false);
+        QCOMPARE(mgr.zenShowStatusBar(), true);
+        QCOMPARE(mgr.zenEssentials().size(), 4);
+    }
+
+    void testToggleCompactShortcut()
+    {
+        QTemporaryDir dir;
+        ConfigManager mgr(dir.path() + "/config.toml");
+        QCOMPARE(mgr.shortcut("toggle_compact"), QString("Ctrl+Alt+C"));
+        QVERIFY(mgr.shortcutMap().contains("toggle_compact"));
+        QVERIFY(!mgr.shortcutConflictMap().contains("toggle_compact"));
+    }
+
     void testDefaultValues()
     {
         QTemporaryDir dir;
@@ -367,6 +472,7 @@ private slots:
         QCOMPARE(mgr.transparencyEnabled(), true);
         QCOMPARE(mgr.transparencyLevel(), 1.0);
         QCOMPARE(mgr.animationsEnabled(), true);
+        QCOMPARE(mgr.layout(), QString("classic"));
     }
 
     void testCustomDefaultTheme()

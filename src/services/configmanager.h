@@ -41,6 +41,10 @@ class ConfigManager : public QObject
     Q_PROPERTY(bool sortAscending READ sortAscending NOTIFY configChanged)
     Q_PROPERTY(bool rememberSortPerFolder READ rememberSortPerFolder NOTIFY configChanged)
     Q_PROPERTY(QString sidebarPosition READ sidebarPosition NOTIFY configChanged)
+    Q_PROPERTY(QString layout READ layout NOTIFY configChanged)
+    Q_PROPERTY(QStringList zenEssentials READ zenEssentials NOTIFY configChanged)
+    Q_PROPERTY(bool zenCompactOnStart READ zenCompactOnStart NOTIFY configChanged)
+    Q_PROPERTY(bool zenShowStatusBar READ zenShowStatusBar NOTIFY configChanged)
     Q_PROPERTY(int sidebarWidth READ sidebarWidth NOTIFY configChanged)
     Q_PROPERTY(bool sidebarVisible READ sidebarVisible NOTIFY configChanged)
     Q_PROPERTY(QString sidebarHeader READ sidebarHeader NOTIFY configChanged)
@@ -127,6 +131,14 @@ public:
     bool sortAscending() const;
     bool rememberSortPerFolder() const;
     QString sidebarPosition() const;
+    // Window layout: "classic" (default) or "zen" (Zen Browser style sidebar
+    // beside a floating content card).
+    QString layout() const { return m_layout; }
+    // Zen layout's Essentials grid: absolute folder paths, in order, global
+    // across workspaces and separate from the bookmarks.
+    QStringList zenEssentials() const { return m_zenEssentials; }
+    bool zenCompactOnStart() const { return m_zenCompactOnStart; }
+    bool zenShowStatusBar() const { return m_zenShowStatusBar; }
     int sidebarWidth() const;
     bool sidebarVisible() const;
     QString sidebarHeader() const;
@@ -204,6 +216,8 @@ public:
     Q_INVOKABLE void saveListColumns(const QStringList &columns, const QVariantMap &widths);
     Q_INVOKABLE void saveMillerFractions(double parent, double current);
     Q_INVOKABLE void saveSidebarWidth(int width);
+    // Writes [zen] essentials ("~"-relative), expanded, de-duplicated, blanks dropped.
+    Q_INVOKABLE void saveZenEssentials(const QStringList &paths);
 
 signals:
     void configChanged();
@@ -264,6 +278,10 @@ private:
     bool m_sortAscending;
     bool m_rememberSortPerFolder;
     QString m_sidebarPosition;
+    QString m_layout;
+    QStringList m_zenEssentials;
+    bool m_zenCompactOnStart = false;
+    bool m_zenShowStatusBar = true;
     int m_sidebarWidth;
     bool m_sidebarVisible;
     QString m_sidebarHeader;  // "name" | "logo" | "button" | "none"
