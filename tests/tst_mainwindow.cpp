@@ -1467,6 +1467,32 @@ private slots:
         QTRY_COMPARE(fsModelOf(app)->rowCount(), 2);
     }
 
+    void testRenamingBoostedFolderKeepsBoost()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "zen");
+        QTemporaryDir dir;
+        const QString oldPath = mkdirs(dir, "proj");
+        mkdirs(dir, "proj/src");
+        app.boosts->setBoost(oldPath, {{"tint", "#ff0000"}});
+        app.boosts->setBoost(oldPath + "/src", {{"focus", true}});
+        go(app, QFileInfo(dir.path()).canonicalFilePath());
+        QVERIFY(QMetaObject::invokeMethod(app.window, "openRenameDialogForPath", Q_ARG(QVariant, oldPath)));
+        QObject *dialog = app.window->property("renameDialog").value<QObject *>();
+        QVERIFY(dialog);
+        QObject *field = dialog->property("field").value<QObject *>();
+        QVERIFY(field);
+        field->setProperty("text", QStringLiteral("project"));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "accept"));
+        const QString newPath = QFileInfo(dir.path()).canonicalFilePath() + "/project";
+        QTRY_VERIFY(QFileInfo::exists(newPath));
+        QTRY_VERIFY(app.boosts->hasBoost(newPath));
+        QVERIFY(!app.boosts->hasBoost(oldPath));
+        QCOMPARE(app.boosts->boostFor(newPath).value("tint").toString(), QStringLiteral("#ff0000"));
+        QVERIFY(app.boosts->hasBoost(newPath + "/src"));
+    }
+
     void testSettingsAboutShowsVersion()
     {
         QCoreApplication::setApplicationVersion(QStringLiteral("v9.9.9-test"));

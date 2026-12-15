@@ -1870,11 +1870,15 @@ ApplicationWindow {
                         // A successful in-app rename moves the knowledge row
                         // with the file (old path -> new path). External moves
                         // are not relinked; see docs/knowledge-layer.md.
-                        if (undoManager.rename(renameTargetPath, name)
-                                && root.isLocalPath(renameTargetPath)
+                        const renamed = undoManager.rename(renameTargetPath, name)
+                        if (renamed && root.isLocalPath(renameTargetPath)
                                 && typeof knowledge !== "undefined" && knowledge
                                 && typeof knowledge.relinkFile === "function")
                             knowledge.relinkFile(renameTargetPath, targetPath)
+                        // Zen Boosts on the folder (and inside it) move with it.
+                        if (renamed && root.isLocalPath(renameTargetPath)
+                                && typeof boosts !== "undefined" && boosts)
+                            boosts.renamePath(renameTargetPath, targetPath)
                     }
                     renameCloseAnim.start()
                 }
