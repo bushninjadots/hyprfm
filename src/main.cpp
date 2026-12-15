@@ -63,6 +63,7 @@
 #include "services/dependencychecker.h"
 #include "services/gitstatusservice.h"
 #include "services/sessionstate.h"
+#include "services/booststore.h"
 #include "providers/thumbnailprovider.h"
 #include "providers/iconprovider.h"
 #include "providers/pdfpreviewprovider.h"
@@ -1004,6 +1005,7 @@ int main(int argc, char *argv[])
     QQmlContext *shared = engine.rootContext();
     shared->setContextProperty("config", config);
     shared->setContextProperty("theme", theme);
+    shared->setContextProperty("boosts", new BoostStore(configDir + "/boosts.json", &app));
     shared->setContextProperty("bookmarks", bookmarks);
     shared->setContextProperty("fileOps", fileOps);
     shared->setContextProperty("undoManager", undoManager);

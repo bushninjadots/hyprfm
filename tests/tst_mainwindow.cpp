@@ -44,6 +44,7 @@
 #include "services/runtimefeaturesservice.h"
 #include "services/searchservice.h"
 #include "services/sessionstate.h"
+#include "services/booststore.h"
 #include "services/themeloader.h"
 #include "services/undomanager.h"
 
@@ -58,6 +59,7 @@ class TestMainWindow : public QObject
         QQmlApplicationEngine engine; // destroy QML before its context services
         TabListModel *tabModel = nullptr;
         SessionState *sessionState = nullptr;
+        BoostStore *boosts = nullptr;
         BookmarkModel *bookmarks = nullptr;
         SearchService *searchService = nullptr;
         SearchProxyModel *searchProxy = nullptr;
@@ -119,6 +121,7 @@ class TestMainWindow : public QObject
             auto *devices = new DeviceModel(&owner, true);
             auto *dependencies = new DependencyChecker(&owner);
             sessionState = new SessionState(&owner);
+            boosts = new BoostStore(configDir + "/boosts.json", &owner);
             auto *iconProvider = new IconProvider(config->iconTheme());
             engine.addImageProvider("thumbnail", new ThumbnailProvider);
             engine.addImageProvider("icon", iconProvider);
@@ -130,6 +133,7 @@ class TestMainWindow : public QObject
             QQmlContext *ctx = engine.rootContext();
             ctx->setContextProperty("config", config);
             ctx->setContextProperty("theme", theme);
+            ctx->setContextProperty("boosts", boosts);
             ctx->setContextProperty("tabModel", tabModel);
             ctx->setContextProperty("bookmarks", bookmarks);
             ctx->setContextProperty("fileOps", fileOps);

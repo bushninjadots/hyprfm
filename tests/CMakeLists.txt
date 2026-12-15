@@ -107,6 +107,13 @@ set_tests_properties(tst_fileoperations PROPERTIES
     TIMEOUT 120
 )
 
+add_executable(tst_booststore tst_booststore.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/booststore.cpp
+)
+target_include_directories(tst_booststore PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(tst_booststore PRIVATE Qt6::Test Qt6::Core)
+add_test(NAME tst_booststore COMMAND tst_booststore)
+
 add_executable(tst_undomanager tst_undomanager.cpp
     ${CMAKE_SOURCE_DIR}/src/services/undomanager.cpp
     ${CMAKE_SOURCE_DIR}/src/services/xdgtrash.cpp
@@ -274,6 +281,7 @@ add_executable(tst_mainwindow tst_mainwindow.cpp
     ${CMAKE_SOURCE_DIR}/src/services/dependencychecker.cpp
     ${CMAKE_SOURCE_DIR}/src/services/gitstatusservice.cpp
     ${CMAKE_SOURCE_DIR}/src/services/sessionstate.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/booststore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/metadataextractor.cpp
     ${CMAKE_SOURCE_DIR}/src/providers/thumbnailprovider.cpp
     ${CMAKE_SOURCE_DIR}/src/providers/pdfpreviewprovider.cpp
@@ -480,6 +488,7 @@ add_executable(tst_knowledgeviews tst_knowledgeviews.cpp viewharness.h
     ${CMAKE_SOURCE_DIR}/src/services/dependencychecker.cpp
     ${CMAKE_SOURCE_DIR}/src/services/gitstatusservice.cpp
     ${CMAKE_SOURCE_DIR}/src/services/sessionstate.cpp
+    ${CMAKE_SOURCE_DIR}/src/services/booststore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/metadataextractor.cpp
     ${CMAKE_SOURCE_DIR}/src/providers/thumbnailprovider.cpp
     ${CMAKE_SOURCE_DIR}/src/providers/pdfpreviewprovider.cpp

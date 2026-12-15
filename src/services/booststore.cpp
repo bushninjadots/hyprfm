@@ -1,0 +1,280 @@
+#include "booststore.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
+#include <QUrl>
+
+namespace {
+
+const QStringList kStringKeys = {"tint", "fontFamily", "viewMode", "sortBy", "scheme"};
+const QStringList kNumberKeys = {"tintStrength", "textScale", "gridColumns"};
+const QStringList kBoolKeys = {"thisFolderOnly", "sortAscending", "focus"};
+const QStringList kListKeys = {"zapPatterns", "zapPaths"};
+
+QStringList sectionKeys(const QString &section)
+{
+    if (section == QLatin1String("colours"))
+        return {"tint", "tintStrength"};
+    if (section == QLatin1String("text"))
+        return {"fontFamily", "textScale"};
+    if (section == QLatin1String("layout"))
+        return {"viewMode", "sortBy", "sortAscending", "gridColumns"};
+    if (section == QLatin1String("scheme"))
+        return {"scheme"};
+    if (section == QLatin1String("focus"))
+        return {"focus"};
+    if (section == QLatin1String("zap"))
+        return {"zapPatterns", "zapPaths"};
+    return {};
+}
+
+bool isUri(const QString &path)
+{
+    return path.contains(QLatin1String("://"));
+}
+
+bool isUnder(const QString &path, const QString &root)
+{
+    return path == root || path.startsWith(root.endsWith('/') ? root : root + '/');
+}
+
+QString replacePrefix(const QString &path, const QString &from, const QString &to)
+{
+    return path == from ? to : to + path.mid(from.length());
+}
+
+} // namespace
+
+BoostStore::BoostStore(const QString &filePath, QObject *parent)
+    : QObject(parent)
+    , m_filePath(filePath)
+{
+    load();
+}
+
+QString BoostStore::normalizedPath(const QString &path)
+{
+    QString p = path.trimmed();
+    if (p.isEmpty())
+        return p;
+    if (p.startsWith(QLatin1String("file://")))
+        p = QUrl(p).toLocalFile();
+    if (isUri(p)) {
+        while (p.endsWith('/') && !p.endsWith(QLatin1String("://")))
+            p.chop(1);
+        return p;
+    }
+    if (p == QLatin1String("~"))
+        p = QDir::homePath();
+    else if (p.startsWith(QLatin1String("~/")))
+        p = QDir::homePath() + p.mid(1);
+    p = QDir::cleanPath(p);
+    const QString canonical = QFileInfo(p).canonicalFilePath();
+    return canonical.isEmpty() ? p : canonical;
+}
+
+QString BoostStore::parentOf(const QString &path)
+{
+    if (isUri(path)) {
+        const int schemeEnd = path.indexOf(QLatin1String("://")) + 3;
+        const int slash = path.lastIndexOf('/');
+        if (slash < schemeEnd)
+            return {};
+        // "sftp://host/dir" -> "sftp://host"; the host itself has no parent.
+        return path.left(slash);
+    }
+    if (path == QLatin1String("/"))
+        return {};
+    const int slash = path.lastIndexOf('/');
+    if (slash < 0)
+        return {};
+    return slash == 0 ? QStringLiteral("/") : path.left(slash);
+}
+
+QVariantMap BoostStore::sanitized(const QVariantMap &boost)
+{
+    QVariantMap out;
+    for (auto it = boost.cbegin(); it != boost.cend(); ++it) {
+        const QString &key = it.key();
+        const QVariant &v = it.value();
+        if (kStringKeys.contains(key)) {
+            if (v.typeId() == QMetaType::QString && !v.toString().isEmpty())
+                out.insert(key, v.toString());
+        } else if (kNumberKeys.contains(key)) {
+            bool ok = false;
+            const double d = v.typeId() == QMetaType::QString ? 0 : v.toDouble(&ok);
+            if (ok)
+                out.insert(key, d);
+        } else if (kBoolKeys.contains(key)) {
+            if (v.typeId() == QMetaType::Bool)
+                out.insert(key, v.toBool());
+        } else if (kListKeys.contains(key)) {
+            QStringList list;
+            for (const QVariant &item : v.toList()) {
+                const QString s = item.toString().trimmed();
+                if (!s.isEmpty() && !list.contains(s))
+                    list.append(key == QLatin1String("zapPaths") ? normalizedPath(s) : s);
+            }
+            if (!list.isEmpty())
+                out.insert(key, list);
+        }
+    }
+    if (out.size() == 1 && out.contains("thisFolderOnly"))
+        out.clear();
+    return out;
+}
+
+void BoostStore::load()
+{
+    m_boosts.clear();
+    QFile f(m_filePath);
+    if (!f.exists())
+        return;
+    if (!f.open(QIODevice::ReadOnly))
+        return;
+    QJsonParseError error;
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &error);
+    f.close();
+    if (error.error != QJsonParseError::NoError || !doc.isObject()) {
+        const QString bad = m_filePath + QStringLiteral(".bad");
+        QFile::remove(bad);
+        QFile::rename(m_filePath, bad);
+        qWarning() << "HyprFM: boosts.json does not parse; kept as" << bad;
+        return;
+    }
+    const QJsonObject boosts = doc.object().value("boosts").toObject();
+    for (auto it = boosts.begin(); it != boosts.end(); ++it) {
+        if (!it.value().isObject())
+            continue;
+        const QVariantMap clean = sanitized(it.value().toObject().toVariantMap());
+        if (!clean.isEmpty())
+            m_boosts.insert(normalizedPath(it.key()), clean);
+    }
+}
+
+void BoostStore::save() const
+{
+    QDir().mkpath(QFileInfo(m_filePath).absolutePath());
+    QJsonObject boosts;
+    for (auto it = m_boosts.cbegin(); it != m_boosts.cend(); ++it)
+        boosts.insert(it.key(), QJsonObject::fromVariantMap(it.value()));
+    QJsonObject root;
+    root.insert("version", 1);
+    root.insert("boosts", boosts);
+    QSaveFile file(m_filePath);
+    if (!file.open(QIODevice::WriteOnly)) {
+        qWarning() << "HyprFM: cannot write" << m_filePath;
+        return;
+    }
+    file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+    file.commit();
+}
+
+void BoostStore::changed()
+{
+    save();
+    ++m_revision;
+    emit boostsChanged();
+}
+
+QVariantMap BoostStore::boostFor(const QString &path) const
+{
+    return m_boosts.value(normalizedPath(path));
+}
+
+bool BoostStore::hasBoost(const QString &path) const
+{
+    return m_boosts.contains(normalizedPath(path));
+}
+
+QVariantMap BoostStore::effectiveBoost(const QString &path) const
+{
+    const QString start = normalizedPath(path);
+    if (start.isEmpty() || m_boosts.isEmpty())
+        return {};
+    for (QString candidate = start; !candidate.isEmpty(); candidate = parentOf(candidate)) {
+        const auto it = m_boosts.constFind(candidate);
+        if (it == m_boosts.cend())
+            continue;
+        const bool own = candidate == start;
+        if (!own && it->value("thisFolderOnly").toBool())
+            continue;
+        QVariantMap result = *it;
+        if (!own)
+            result.remove("zapPaths");
+        result.insert("source", candidate);
+        return result;
+    }
+    return {};
+}
+
+void BoostStore::setBoost(const QString &path, const QVariantMap &boost)
+{
+    const QString key = normalizedPath(path);
+    if (key.isEmpty())
+        return;
+    const QVariantMap clean = sanitized(boost);
+    if (clean.isEmpty()) {
+        if (m_boosts.remove(key) > 0)
+            changed();
+        return;
+    }
+    if (m_boosts.value(key) == clean)
+        return;
+    m_boosts.insert(key, clean);
+    changed();
+}
+
+void BoostStore::resetSection(const QString &path, const QString &section)
+{
+    const QString key = normalizedPath(path);
+    if (!m_boosts.contains(key))
+        return;
+    QVariantMap boost = m_boosts.value(key);
+    for (const QString &k : sectionKeys(section))
+        boost.remove(k);
+    setBoost(key, boost);
+}
+
+void BoostStore::removeBoost(const QString &path)
+{
+    if (m_boosts.remove(normalizedPath(path)) > 0)
+        changed();
+}
+
+void BoostStore::renamePath(const QString &from, const QString &to)
+{
+    // The old path no longer exists, so it can't be canonicalised: clean it.
+    const QString oldRoot = isUri(from) ? normalizedPath(from) : QDir::cleanPath(from);
+    const QString newRoot = normalizedPath(to);
+    if (oldRoot.isEmpty() || newRoot.isEmpty() || oldRoot == newRoot)
+        return;
+    QMap<QString, QVariantMap> next;
+    bool touched = false;
+    for (auto it = m_boosts.cbegin(); it != m_boosts.cend(); ++it) {
+        QVariantMap boost = it.value();
+        QStringList zapped = boost.value("zapPaths").toStringList();
+        for (QString &p : zapped) {
+            if (isUnder(p, oldRoot)) {
+                p = replacePrefix(p, oldRoot, newRoot);
+                touched = true;
+            }
+        }
+        if (!zapped.isEmpty())
+            boost.insert("zapPaths", zapped);
+        QString key = it.key();
+        if (isUnder(key, oldRoot)) {
+            key = replacePrefix(key, oldRoot, newRoot);
+            touched = true;
+        }
+        next.insert(key, boost);
+    }
+    if (!touched)
+        return;
+    m_boosts = next;
+    changed();
+}

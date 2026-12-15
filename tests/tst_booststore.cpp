@@ -1,0 +1,185 @@
+#include <QtTest>
+#include <QDir>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+
+#include "services/booststore.h"
+
+class TestBoostStore : public QObject
+{
+    Q_OBJECT
+
+private:
+    QTemporaryDir m_dir;
+    QString storePath() const { return m_dir.path() + "/boosts.json"; }
+    QString folder(const QString &rel) const
+    {
+        const QString p = m_dir.path() + "/tree/" + rel;
+        QDir().mkpath(p);
+        return QDir(p).canonicalPath();
+    }
+
+private slots:
+    void cleanup() { QFile::remove(storePath()); QFile::remove(storePath() + ".bad"); }
+
+    void testEmptyWhenNoFile()
+    {
+        BoostStore store(storePath());
+        QVERIFY(store.effectiveBoost(folder("a")).isEmpty());
+        QVERIFY(!store.hasBoost(folder("a")));
+    }
+
+    void testSetAndReloadRoundTrip()
+    {
+        const QString a = folder("a");
+        {
+            BoostStore store(storePath());
+            QSignalSpy spy(&store, &BoostStore::boostsChanged);
+            store.setBoost(a, {{"tint", "#ff8800"}, {"tintStrength", 0.5}, {"viewMode", "list"}});
+            QCOMPARE(spy.count(), 1);
+            QCOMPARE(store.revision(), 1);
+        }
+        QFile f(storePath());
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
+        QCOMPARE(root.value("version").toInt(), 1);
+        QVERIFY(root.value("boosts").toObject().contains(a));
+
+        BoostStore again(storePath());
+        const QVariantMap b = again.boostFor(a);
+        QCOMPARE(b.value("tint").toString(), QStringLiteral("#ff8800"));
+        QCOMPARE(b.value("viewMode").toString(), QStringLiteral("list"));
+        QCOMPARE(b.value("tintStrength").toDouble(), 0.5);
+    }
+
+    void testUnknownKeysDropped()
+    {
+        BoostStore store(storePath());
+        const QString a = folder("a");
+        store.setBoost(a, {{"tint", "#112233"}, {"bogus", 1}});
+        QVERIFY(!store.boostFor(a).contains("bogus"));
+    }
+
+    void testNearestAncestorWins()
+    {
+        BoostStore store(storePath());
+        const QString a = folder("a"), ab = folder("a/b"), abc = folder("a/b/c");
+        store.setBoost(a, {{"tint", "#111111"}});
+        store.setBoost(ab, {{"tint", "#222222"}});
+        QVariantMap e = store.effectiveBoost(abc);
+        QCOMPARE(e.value("tint").toString(), QStringLiteral("#222222"));
+        QCOMPARE(e.value("source").toString(), ab);
+        e = store.effectiveBoost(a);
+        QCOMPARE(e.value("tint").toString(), QStringLiteral("#111111"));
+        QCOMPARE(e.value("source").toString(), a);
+    }
+
+    void testThisFolderOnlyStopsInheritance()
+    {
+        BoostStore store(storePath());
+        const QString a = folder("a"), ab = folder("a/b");
+        store.setBoost(a, {{"tint", "#111111"}, {"thisFolderOnly", true}});
+        QCOMPARE(store.effectiveBoost(a).value("tint").toString(), QStringLiteral("#111111"));
+        QVERIFY(store.effectiveBoost(ab).isEmpty());
+    }
+
+    void testThisFolderOnlyAncestorSkippedForHigherOne()
+    {
+        BoostStore store(storePath());
+        const QString a = folder("a"), ab = folder("a/b"), abc = folder("a/b/c");
+        store.setBoost(a, {{"tint", "#111111"}});
+        store.setBoost(ab, {{"tint", "#222222"}, {"thisFolderOnly", true}});
+        QCOMPARE(store.effectiveBoost(abc).value("source").toString(), a);
+    }
+
+    void testPickedZapPathsNotInherited()
+    {
+        BoostStore store(storePath());
+        const QString a = folder("a"), ab = folder("a/b");
+        store.setBoost(a, {{"zapPatterns", QStringList{"*.log"}}, {"zapPaths", QStringList{a + "/x.txt"}}});
+        const QVariantMap own = store.effectiveBoost(a);
+        QCOMPARE(own.value("zapPaths").toStringList(), QStringList{a + "/x.txt"});
+        const QVariantMap child = store.effectiveBoost(ab);
+        QCOMPARE(child.value("zapPatterns").toStringList(), QStringList{"*.log"});
+        QVERIFY(child.value("zapPaths").toStringList().isEmpty());
+    }
+
+    void testResetSectionAndAutoRemove()
+    {
+        BoostStore store(storePath());
+        const QString a = folder("a");
+        store.setBoost(a, {{"tint", "#111111"}, {"tintStrength", 0.4}, {"fontFamily", "Inter"}, {"thisFolderOnly", true}});
+        store.resetSection(a, "colours");
+        QVERIFY(!store.boostFor(a).contains("tint"));
+        QCOMPARE(store.boostFor(a).value("fontFamily").toString(), QStringLiteral("Inter"));
+        store.resetSection(a, "text");
+        QVERIFY(!store.hasBoost(a));   // only thisFolderOnly left → removed
+    }
+
+    void testRemoveBoost()
+    {
+        BoostStore store(storePath());
+        const QString a = folder("a");
+        store.setBoost(a, {{"focus", true}});
+        store.removeBoost(a);
+        QVERIFY(!store.hasBoost(a));
+        BoostStore again(storePath());
+        QVERIFY(!again.hasBoost(a));
+    }
+
+    void testRenameMovesSubtree()
+    {
+        BoostStore store(storePath());
+        const QString a = folder("a"), ab = folder("a/b");
+        store.setBoost(a, {{"zapPaths", QStringList{a + "/x.txt"}}});
+        store.setBoost(ab, {{"focus", true}});
+        const QString renamed = m_dir.path() + "/tree/z";
+        store.renamePath(a, renamed);
+        QVERIFY(!store.hasBoost(a));
+        QVERIFY(store.hasBoost(renamed));
+        QVERIFY(store.hasBoost(renamed + "/b"));
+        QCOMPARE(store.boostFor(renamed).value("zapPaths").toStringList(), QStringList{renamed + "/x.txt"});
+    }
+
+    void testCorruptFileKeptAsBad()
+    {
+        QFile f(storePath());
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("{ this is not json");
+        f.close();
+        BoostStore store(storePath());
+        QVERIFY(QFile::exists(storePath() + ".bad"));
+        const QString a = folder("a");
+        QVERIFY(store.effectiveBoost(a).isEmpty());
+        store.setBoost(a, {{"focus", true}});
+        QVERIFY(store.hasBoost(a));
+    }
+
+    void testWrongTypesIgnored()
+    {
+        QFile f(storePath());
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(R"({"version":1,"boosts":{"/tmp":"nope","/x":{"tintStrength":"high","focus":true}}})");
+        f.close();
+        BoostStore store(storePath());
+        QVERIFY(!store.hasBoost("/tmp"));
+        QVERIFY(!store.boostFor("/x").contains("tintStrength"));
+        QVERIFY(store.boostFor("/x").value("focus").toBool());
+    }
+
+    void testTrailingSlashAndTildeNormalised()
+    {
+        BoostStore store(storePath());
+        const QString a = folder("a");
+        store.setBoost(a + "/", {{"focus", true}});
+        QVERIFY(store.hasBoost(a));
+        store.setBoost("~/", {{"focus", true}});
+        QVERIFY(store.hasBoost(QDir::homePath()));
+    }
+};
+
+QTEST_GUILESS_MAIN(TestBoostStore)
+#include "tst_booststore.moc"

@@ -22,6 +22,7 @@ set(HYPRFM_SOURCES
     models/savedviewsmodel.cpp
     services/searchservice.cpp
     services/undomanager.cpp
+    services/booststore.cpp
     services/previewservice.cpp
     services/diskusageservice.cpp
     services/remoteaccessservice.cpp
