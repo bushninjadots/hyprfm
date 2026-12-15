@@ -981,11 +981,29 @@ ApplicationWindow {
         else
             opId = moveOperation ? undoManager.moveResolvedItems(items) : undoManager.copyResolvedItems(items)
 
-        if (clearClipboardOnSuccess) {
+        if (moveOperation || clearClipboardOnSuccess) {
             root.whenOperationFinishes(opId, function(success, error) {
-                if (success)
+                if (moveOperation)
+                    root.moveBoostsWith(items)
+                if (clearClipboardOnSuccess && success)
                     clipboard.clear()
             })
+        }
+    }
+
+    // Zen Boosts follow folders moved inside HyprFM (drag and drop, cut and
+    // paste, bulk rename). Only what really moved: a failed move, or a swap
+    // in a bulk rename, still has its old path and keeps its Boost.
+    function moveBoostsWith(items) {
+        if (typeof boosts === "undefined" || !boosts || !items)
+            return
+        for (var i = 0; i < items.length; ++i) {
+            var from = items[i].sourcePath
+            var to = items[i].targetPath
+            if (!from || !to || !root.isLocalPath(from) || !root.isLocalPath(to))
+                continue
+            if (!fileOps.pathExists(from) && fileOps.pathExists(to))
+                boosts.renamePath(from, to)
         }
     }
 
@@ -1740,7 +1758,10 @@ ApplicationWindow {
         active: false
         sourceComponent: Component {
             BulkRenameDialog {
-                onRenameApplied: (paths) => root.handleBulkRenameApplied(paths)
+                onRenameApplied: (paths, operations) => {
+                    root.moveBoostsWith(operations)
+                    root.handleBulkRenameApplied(paths)
+                }
             }
         }
     }

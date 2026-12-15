@@ -23,7 +23,8 @@ Q.Dialog {
     readonly property int errorCount: countErrors()
     readonly property bool mixedParents: hasMultipleParents()
 
-    signal renameApplied(var renamedPaths)
+    // operations: the {sourcePath, targetPath} renames that were applied.
+    signal renameApplied(var renamedPaths, var operations)
 
     function fileNameForPath(path) {
         var slashIndex = path.lastIndexOf("/")
@@ -299,7 +300,7 @@ Q.Dialog {
             return
         }
 
-        renameApplied(result.changedPaths || [])
+        renameApplied(result.changedPaths || [], operations)
         accept()
     }
 

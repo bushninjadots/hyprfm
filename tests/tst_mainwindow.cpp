@@ -1500,6 +1500,68 @@ private slots:
         QVERIFY(!listed);
     }
 
+    // Moving a Boosted folder inside HyprFM (drag and drop, cut and paste)
+    // takes its Boost along; folders not moved keep theirs.
+    void testMovingBoostedFolderKeepsBoost()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "zen");
+        QTemporaryDir dir;
+        const QString b = mkdirs(dir, "src/b"), stay = mkdirs(dir, "src/stay"), dest = mkdirs(dir, "dest");
+        app.boosts->setBoost(b, {{"tint", "#112233"}});
+        app.boosts->setBoost(stay, {{"tint", "#445566"}});
+        const QVariantList items{QVariantMap{{"sourcePath", b}, {"targetPath", dest + "/b"}}};
+        QVERIFY(QMetaObject::invokeMethod(app.window, "executeTransferOperation", Q_ARG(QVariant, QVariant(items)),
+                                          Q_ARG(QVariant, QVariant(true)), Q_ARG(QVariant, QVariant(false))));
+        QTRY_VERIFY(QFileInfo::exists(dest + "/b"));
+        QTRY_VERIFY(app.boosts->hasBoost(dest + "/b"));
+        QCOMPARE(app.boosts->boostFor(dest + "/b").value("tint").toString(), QStringLiteral("#112233"));
+        QVERIFY(app.boosts->hasBoost(stay));
+    }
+
+    // A copy leaves the Boost where it was.
+    void testCopyingBoostedFolderLeavesBoost()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "zen");
+        QTemporaryDir dir;
+        const QString b = mkdirs(dir, "src/b"), dest = mkdirs(dir, "dest");
+        app.boosts->setBoost(b, {{"tint", "#112233"}});
+        const QVariantList items{QVariantMap{{"sourcePath", b}, {"targetPath", dest + "/b"}}};
+        QVERIFY(QMetaObject::invokeMethod(app.window, "executeTransferOperation", Q_ARG(QVariant, QVariant(items)),
+                                          Q_ARG(QVariant, QVariant(false)), Q_ARG(QVariant, QVariant(false))));
+        QTRY_VERIFY(QFileInfo::exists(dest + "/b"));
+        QTest::qWait(200);
+        QVERIFY(app.boosts->hasBoost(b));
+        QVERIFY(!app.boosts->hasBoost(dest + "/b"));
+    }
+
+    // Bulk rename takes each renamed folder's Boost along.
+    void testBulkRenameMovesBoosts()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "zen");
+        QTemporaryDir dir;
+        const QString one = mkdirs(dir, "x/one"), two = mkdirs(dir, "x/two");
+        const QString parent = QFileInfo(one).path();
+        app.boosts->setBoost(one, {{"tint", "#111111"}});
+        app.boosts->setBoost(two, {{"tint", "#222222"}});
+        QVERIFY(QMetaObject::invokeMethod(app.window, "openBulkRenameDialog",
+                                          Q_ARG(QVariant, QVariant(QStringList{one, two}))));
+        QObject *dlg = nullptr;
+        QTRY_VERIFY((dlg = app.window->property("bulkRenameDialog").value<QObject *>()));
+        dlg->setProperty("previewItems", QVariantList{
+            QVariantMap{{"path", one}, {"targetPath", parent + "/uno"}, {"changed", true}, {"error", ""}},
+            QVariantMap{{"path", two}, {"targetPath", parent + "/dos"}, {"changed", true}, {"error", ""}}});
+        QVERIFY(QMetaObject::invokeMethod(dlg, "applyRenameRules"));
+        QTRY_VERIFY(QFileInfo::exists(parent + "/uno"));
+        QTRY_VERIFY(app.boosts->hasBoost(parent + "/uno"));
+        QCOMPARE(app.boosts->boostFor(parent + "/dos").value("tint").toString(), QStringLiteral("#222222"));
+    }
+
     void testBoostPanelTintSwatchSaves()
     {
         App app;
