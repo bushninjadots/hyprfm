@@ -250,10 +250,28 @@ Rectangle {
                     onNavigateRequested: (targetPath) => root.navigateRequested(targetPath)
                 }
 
-                // Zen: the address bar is in the sidebar; keep the tools right-aligned.
-                Item {
+                // Zen: the address bar is in the sidebar, so the header names the
+                // open folder, like a page title, and keeps the tools on the right.
+                Text {
+                    objectName: "zenFolderTitle"
                     Layout.fillWidth: true
+                    Layout.leftMargin: 10
+                    Layout.alignment: Qt.AlignVCenter
                     visible: root.zenMode && !root.searchMode
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    color: Theme.text
+                    font.pointSize: Theme.fontLarge
+                    font.weight: Font.DemiBold
+                    text: {
+                        const p = root.navigationPath
+                        if (root.isTrashView) return "Trash"
+                        if (root.isRecentsView) return "Recent"
+                        if (p === fsModel.homePath()) return "Home"
+                        if (p === "/" || p === "") return p === "/" ? "/" : ""
+                        const trimmed = p.replace(/\/+$/, "")
+                        return trimmed.substring(trimmed.lastIndexOf("/") + 1) || trimmed
+                    }
                 }
 
                 // Search bar (shown in search mode)

@@ -57,11 +57,14 @@ Item {
     ColumnLayout {
         id: column
         anchors.fill: parent
-        anchors.leftMargin: 8
-        anchors.rightMargin: 8
-        anchors.topMargin: 8
+        // Outer edge 8 px; the edge facing the card is tight, because the
+        // card's own 8 px margin already makes the gap (Zen's rhythm).
+        readonly property int cardSide: root.floating ? 8 : 2
+        anchors.leftMargin: root.onRight ? cardSide : 8
+        anchors.rightMargin: root.onRight ? 8 : cardSide
+        anchors.topMargin: 6
         anchors.bottomMargin: 8
-        spacing: 8
+        spacing: 10
 
         ZenTopRow {
             id: topRow
@@ -79,13 +82,11 @@ Item {
             id: essentials
             Layout.fillWidth: true
             Layout.preferredHeight: implicitHeight
-            Layout.topMargin: 4
         }
 
         ZenTabList {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.topMargin: 4
         }
 
         ZenBottomBar {

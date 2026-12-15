@@ -1,20 +1,28 @@
 import QtQuick
 import QtQuick.Controls
 import HyprFM
+import "ZenLogic.mjs" as ZenLogic
 
 // Zen's vertical tabs: "+ New tab" on top, then one row per tab of the
 // shared tab model. Drag a row to reorder, middle-click to close.
 Item {
     id: root
 
-    readonly property int rowHeight: Math.round(32 * Theme.uiScale)
+    readonly property int rowHeight: Math.round(36 * Theme.uiScale)
+
+    // The same coloured folder icons as Essentials (Home, Downloads…), like
+    // Zen's favicons.
+    function iconFor(path) {
+        const tiles = ZenLogic.essentialTiles([path], fsModel.homePath(), () => true)
+        return tiles.length > 0 ? tiles[0].icon : "folder"
+    }
 
     Rectangle {
         id: divider
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.leftMargin: 6
-        anchors.rightMargin: 6
+        anchors.leftMargin: 4
+        anchors.rightMargin: 4
         height: 1
         color: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.08)
     }
@@ -23,7 +31,7 @@ Item {
         id: newTab
         objectName: "zenNewTab"
         anchors.top: divider.bottom
-        anchors.topMargin: 6
+        anchors.topMargin: 8
         anchors.left: parent.left
         anchors.right: parent.right
         height: root.rowHeight
@@ -38,14 +46,14 @@ Item {
         IconPlus {
             id: plusIcon
             anchors.left: parent.left
-            anchors.leftMargin: 10
+            anchors.leftMargin: 12
             anchors.verticalCenter: parent.verticalCenter
             size: 15
             color: Theme.subtext
         }
         Text {
             anchors.left: plusIcon.right
-            anchors.leftMargin: 10
+            anchors.leftMargin: 12
             anchors.verticalCenter: parent.verticalCenter
             text: "New tab"
             color: Theme.subtext
@@ -68,7 +76,7 @@ Item {
         anchors.bottom: parent.bottom
         model: tabModel
         clip: true
-        spacing: 2
+        spacing: 3
         boundsBehavior: Flickable.StopAtBounds
         reuseItems: true
 
@@ -94,30 +102,26 @@ Item {
             width: ListView.view.width
             height: root.rowHeight
             radius: Theme.radiusMedium
-            color: current ? Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.10)
-                 : rowHover.hovered ? Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.06)
+            // Zen's open tab is a raised pill, not an accent stripe.
+            color: current ? Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.13)
+                 : rowHover.hovered ? Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.065)
                  : "transparent"
+            border.width: current ? 1 : 0
+            border.color: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.06)
             opacity: reorder.active ? 0.6 : 1.0
             Accessible.role: Accessible.PageTab
             Accessible.name: row.title || "New Tab"
 
-            Rectangle {
-                visible: row.current
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-                width: 3
-                height: parent.height - 12
-                radius: 1.5
-                color: Theme.accent
-            }
-
-            IconFolder {
+            Image {
                 id: tabIcon
                 anchors.left: parent.left
                 anchors.leftMargin: 10
                 anchors.verticalCenter: parent.verticalCenter
-                size: 15
-                color: row.current ? Theme.accent : Theme.subtext
+                width: 18; height: 18
+                sourceSize: Qt.size(36, 36)
+                asynchronous: true
+                opacity: row.current || rowHover.hovered ? 1.0 : 0.85
+                source: "image://icon/" + root.iconFor(row.path) + "?theme=" + config.iconTheme + "&r=" + config.iconRevision
             }
 
             Text {
@@ -127,7 +131,7 @@ Item {
                 anchors.rightMargin: 6
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
-                text: row.title || "New Tab"
+                text: row.path === fsModel.homePath() ? "Home" : (row.title || "New Tab")
                 color: row.current ? Theme.text : Theme.subtext
                 font.pointSize: Theme.fontNormal
                 font.weight: row.current ? Font.Medium : Font.Normal

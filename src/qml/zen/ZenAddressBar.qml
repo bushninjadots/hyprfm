@@ -21,7 +21,7 @@ Item {
     signal finished()
     signal cancelled(bool closeSearch)
 
-    implicitHeight: Math.round(34 * Theme.uiScale)
+    implicitHeight: Math.round(38 * Theme.uiScale)
 
     function displayPath(p) {
         const home = fsModel.homePath()
@@ -95,8 +95,8 @@ Item {
     Rectangle {
         id: field
         anchors.fill: parent
-        radius: Theme.radiusMedium
-        color: root.editing ? Theme.surface : Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, fieldHover.hovered ? 0.09 : 0.06)
+        radius: Theme.radiusLarge
+        color: root.editing ? Theme.surface : Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, fieldHover.hovered ? 0.10 : 0.065)
         border.width: root.editing ? 1 : 0
         border.color: Theme.accent
 
@@ -110,15 +110,24 @@ Item {
             id: kindIcon
             visible: root.inputKind === "search"
             anchors.left: parent.left
-            anchors.leftMargin: 10
+            anchors.leftMargin: 12
+            anchors.verticalCenter: parent.verticalCenter
+            size: 15
+            color: Theme.subtext
+        }
+        IconHome {
+            id: homeIcon
+            visible: !kindIcon.visible && !root.editing && root.path === fsModel.homePath()
+            anchors.left: parent.left
+            anchors.leftMargin: 12
             anchors.verticalCenter: parent.verticalCenter
             size: 15
             color: Theme.subtext
         }
         IconFolder {
-            visible: !kindIcon.visible
+            visible: !kindIcon.visible && !homeIcon.visible
             anchors.left: parent.left
-            anchors.leftMargin: 10
+            anchors.leftMargin: 12
             anchors.verticalCenter: parent.verticalCenter
             size: 15
             color: Theme.subtext
@@ -128,8 +137,8 @@ Item {
             visible: !root.editing
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.leftMargin: 32
-            anchors.rightMargin: 10
+            anchors.leftMargin: 36
+            anchors.rightMargin: 12
             anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText
             text: root.displayPath(root.path)
@@ -146,7 +155,7 @@ Item {
             Accessible.name: "Address: folder path or search"
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.leftMargin: 32
+            anchors.leftMargin: 36
             anchors.rightMargin: 10
             anchors.verticalCenter: parent.verticalCenter
             color: Theme.text

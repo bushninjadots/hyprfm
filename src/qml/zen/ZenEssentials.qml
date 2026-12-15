@@ -19,8 +19,8 @@ Item {
         return ZenLogic.essentialTiles(paths, fsModel.homePath(), p => fileOps.pathExists(p))
     }
     readonly property int columns: Math.max(1, Math.min(4, tiles.length))
-    readonly property int spacing: 6
-    readonly property int tileHeight: Math.round(46 * Theme.uiScale)
+    readonly property int spacing: 8
+    readonly property int tileHeight: Math.round(54 * Theme.uiScale)
 
     signal tileClicked(string path)
     signal tileMiddleClicked(string path)
@@ -84,20 +84,21 @@ Item {
                 objectName: "zenEssential_" + modelData.name
                 width: (root.width - root.spacing * (root.columns - 1)) / root.columns
                 height: root.tileHeight
-                radius: Theme.radiusMedium
-                color: current ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.18)
-                     : tileHover.hovered ? Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.11)
-                     : Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.06)
-                border.width: current ? 1 : 0
-                border.color: Theme.accent
+                radius: Theme.radiusLarge
+                color: current ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.20)
+                     : tileHover.hovered ? Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.12)
+                     : Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.065)
+                border.width: 1
+                border.color: current ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.55)
+                            : Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.04)
                 opacity: reorder.active ? 0.6 : 1.0
                 Accessible.role: Accessible.Button
                 Accessible.name: modelData.name
 
                 Image {
                     anchors.centerIn: parent
-                    width: 22; height: 22
-                    sourceSize: Qt.size(44, 44)
+                    width: Math.round(26 * Theme.uiScale); height: width
+                    sourceSize: Qt.size(64, 64)
                     asynchronous: true
                     source: "image://icon/" + tile.modelData.icon + "?theme=" + config.iconTheme + "&r=" + config.iconRevision
                 }
