@@ -118,6 +118,8 @@ list(APPEND hyprfm_qml_module_args
         qml/zen/ZenBackdrop.qml
         qml/zen/ZenSidebar.qml
         qml/zen/ZenTopRow.qml
+        qml/zen/ZenAddressBar.qml
+        qml/zen/ZenEssentials.qml
         qml/components/WindowControls.qml
         qml/views/FileViewContainer.qml
         qml/views/FileGridView.qml

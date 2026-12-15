@@ -11,6 +11,9 @@ Rectangle {
     // Zen layout: the toolbar is the content card's header. Navigation, the
     // address bar, window controls and tabs live in the Zen sidebar instead.
     property bool zenMode: false
+    // False while the Zen address bar is typing a search, so opening the
+    // search bar does not take the keyboard away from it.
+    property bool focusSearchOnOpen: true
     property var activeTab: null
     property string navigationPath: ""
     property bool canGoBack: false
@@ -272,7 +275,8 @@ Rectangle {
                     }
                     onLoaded: {
                         root.syncSearchBarState()
-                        item.focusInput()
+                        if (root.focusSearchOnOpen)
+                            item.focusInput()
                     }
                 }
 

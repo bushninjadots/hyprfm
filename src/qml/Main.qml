@@ -177,6 +177,31 @@ ApplicationWindow {
     // Zen layout: one sidebar (address bar, Essentials, vertical tabs) beside
     // a floating content card. Same models, views and handlers as classic.
     readonly property bool zenLayout: config.layout === "zen"
+    readonly property bool zenAddressEditing: zenSidebarLoader.item ? zenSidebarLoader.item.addressBar.editing : false
+
+    function focusZenAddressBar() {
+        if (zenSidebarLoader.item)
+            zenSidebarLoader.item.addressBar.startEditing()
+    }
+
+    function removeZenEssential(path) {
+        config.saveZenEssentials(config.zenEssentials.filter(p => p !== path))
+    }
+
+    function addZenEssential(path) {
+        if (config.zenEssentials.indexOf(path) < 0)
+            config.saveZenEssentials(config.zenEssentials.concat([path]))
+    }
+
+    function moveZenEssential(fromPath, toPath) {
+        const list = config.zenEssentials.slice()
+        const from = list.indexOf(fromPath)
+        const to = list.indexOf(toPath)
+        if (from < 0 || to < 0 || from === to)
+            return
+        list.splice(to, 0, list.splice(from, 1)[0])
+        config.saveZenEssentials(list)
+    }
 
     // Below sidebar_auto_hide_width the sidebar folds away by itself, and comes
     // back when the window grows again - unless the user has since decided for
@@ -3445,6 +3470,9 @@ ApplicationWindow {
                     } else if (action === "removebookmark") {
                         if ((sidebarItem.kind === "bookmark" || sidebarItem.kind === "savedSplit") && sidebarItem.index >= 0)
                             bookmarks.removeBookmark(sidebarItem.index)
+                    } else if (action === "removeessential") {
+                        if (sidebarItem.kind === "zenEssential" && sidebarItem.path)
+                            root.removeZenEssential(sidebarItem.path)
                     } else if (action === "hidequickaccess") {
                         if (sidebarItem.kind === "quickAccess" && sidebarItem.name) {
                             var hidden = config.hiddenQuickAccess.slice()
@@ -3967,7 +3995,7 @@ ApplicationWindow {
     // Toggle path bar focus (Ctrl+L-like)
     Shortcut {
         sequence: config.shortcutMap["path_bar"]
-        onActivated: toolbar.startEditing()
+        onActivated: root.zenLayout ? root.focusZenAddressBar() : toolbar.startEditing()
     }
 
     // Toggle sidebar
@@ -4211,7 +4239,7 @@ ApplicationWindow {
 
     Shortcut {
         sequence: "Escape"
-        enabled: root.searchMode
+        enabled: root.searchMode && !root.zenAddressEditing
                  && !(contextMenuLoader.item && contextMenuLoader.item.visible)
                  && !(sidebarContextMenuLoader.item && sidebarContextMenuLoader.item.visible)
                  && !(root.quickPreview && root.quickPreview.active)
@@ -4226,9 +4254,37 @@ ApplicationWindow {
         onActivated: root.closeSearch()
     }
 
+    function openSidebarContextMenu(item, position) {
+        sidebarContextMenuLoader.active = true
+        const menu = root.sidebarContextMenu
+        menu.sidebarItem = item
+        menu.contextData = item
+        menu.customItems = root.sidebarMenuItems(item)
+        menu.targetPath = item.path || ""
+        menu.targetIsDir = !!item.path
+        menu.isEmptySpace = false
+        menu.selectedPaths = item.path ? [item.path] : []
+        menu.selectedFolderPaths = []
+        menu.popup(position.x, position.y)
+    }
+
     function sidebarMenuItems(item) {
         if (!item)
             return []
+
+        if (item.kind === "zenEssential") {
+            return [
+                { text: "Open", shortcut: config.shortcutMap["open"] || "Return", action: "open" },
+                { text: "Open in New Tab", shortcut: "", action: "opennewtab" },
+                { text: "Open in Split View", shortcut: "", action: "split_open", icon: "SquareSplitHorizontal" },
+                { separator: true },
+                { text: "Open in Terminal", shortcut: "", action: "terminal" },
+                ...root.otherTerminalItems(),
+                { text: "Properties", shortcut: "", action: "properties" },
+                { separator: true },
+                { text: "Remove from Essentials", shortcut: "", action: "removeessential" }
+            ]
+        }
 
         if (item.kind === "quickAccess") {
             const hideEntry = { text: "Hide from Sidebar", shortcut: "", action: "hidequickaccess" }
@@ -4491,6 +4547,28 @@ ApplicationWindow {
                     topRow.onCloseRequested: root.close()
                     topRow.onMinimizeRequested: root.showMinimized()
                     topRow.onMaximizeRequested: root.visibility === Window.Maximized ? root.showNormal() : root.showMaximized()
+                    addressBar.path: root.panePath(root.activePane)
+                    addressBar.onNavigateRequested: (path) => root.navigateActivePaneTo(path)
+                    addressBar.onSearchRequested: (query) => {
+                        if (!root.searchMode)
+                            root.openSearch()
+                        root.handleSearchQuery(query)
+                    }
+                    addressBar.onSearchSubmitted: root.handleSearchEnter()
+                    addressBar.onFinished: root.scheduleActivePaneFocus()
+                    addressBar.onCancelled: (closeSearch) => {
+                        if (closeSearch)
+                            root.closeSearch()
+                        root.scheduleActivePaneFocus()
+                    }
+                    essentials.paths: config.zenEssentials
+                    essentials.currentPath: root.panePath(root.activePane)
+                    essentials.onTileClicked: (path) => root.navigateActivePaneTo(path)
+                    essentials.onTileMiddleClicked: (path) => tabModel.openPath(path)
+                    essentials.onTileContextRequested: (path, position) => root.openSidebarContextMenu(
+                        { kind: "zenEssential", path: path, name: path.substring(path.lastIndexOf("/") + 1) }, position)
+                    essentials.onMoveRequested: (fromPath, toPath) => root.moveZenEssential(fromPath, toPath)
+                    essentials.onAddRequested: (path) => root.addZenEssential(path)
                     onWidthRequested: (width) => root.sidebarWidth = root.clampedSidebarWidth(width)
                     onWidthCommitted: config.saveSidebarWidth(root.sidebarWidth)
                 }
@@ -4537,19 +4615,7 @@ ApplicationWindow {
                         if (renamingBookmarkIndex < 0)
                             root.scheduleActivePaneFocus()
                     }
-                    onSidebarContextMenuRequested: (item, position) => {
-                        sidebarContextMenuLoader.active = true
-                        const menu = root.sidebarContextMenu
-                        menu.sidebarItem = item
-                        menu.contextData = item
-                        menu.customItems = root.sidebarMenuItems(item)
-                        menu.targetPath = item.path || ""
-                        menu.targetIsDir = !!item.path
-                        menu.isEmptySpace = false
-                        menu.selectedPaths = item.path ? [item.path] : []
-                        menu.selectedFolderPaths = []
-                        menu.popup(position.x, position.y)
-                    }
+                    onSidebarContextMenuRequested: (item, position) => root.openSidebarContextMenu(item, position)
                     onRecentsClicked: {
                         root.setPaneRecents(root.activePane, true)
                     }
@@ -4650,6 +4716,7 @@ ApplicationWindow {
                 z: 5
                 Layout.fillWidth: true
                 zenMode: root.zenLayout
+                focusSearchOnOpen: !root.zenAddressEditing
                 window: root
                 activeTab: tabModel.activeTab
                 navigationPath: panePath(activePane)

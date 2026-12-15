@@ -13,6 +13,8 @@ Item {
     property int minWidth: 160
     property int maxWidth: 480
     property alias topRow: topRow
+    property alias addressBar: addressBar
+    property alias essentials: essentials
 
     signal widthRequested(int width)
     signal widthCommitted()
@@ -40,6 +42,20 @@ Item {
         ZenTopRow {
             id: topRow
             Layout.fillWidth: true
+        }
+
+        ZenAddressBar {
+            id: addressBar
+            z: 2
+            Layout.fillWidth: true
+            Layout.preferredHeight: implicitHeight
+        }
+
+        ZenEssentials {
+            id: essentials
+            Layout.fillWidth: true
+            Layout.preferredHeight: implicitHeight
+            Layout.topMargin: 4
         }
 
         Item {

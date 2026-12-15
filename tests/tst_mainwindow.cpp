@@ -671,6 +671,95 @@ private slots:
         check();
     }
 
+    void testZenCtrlLFocusesAddressBarAndNavigates()
+    {
+        App app;
+        QVERIFY(app.load());
+        QTemporaryDir dir;
+        QVERIFY(QDir().mkpath(dir.path() + "/sub"));
+        QFile f(dir.path() + "/readme.txt");
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("x");
+        f.close();
+        app.tabModel->activeTab()->navigateTo(dir.path());
+        QTRY_COMPARE(app.tabModel->activeTab()->currentPath(), dir.path());
+        setLayout(app, "zen");
+        QTRY_VERIFY(shown(app.item("zenSidebar")));
+        app.window->requestActivate();
+
+        // Ctrl+L: the address bar takes focus with the current path selected.
+        QTest::keyClick(app.window, Qt::Key_L, Qt::ControlModifier);
+        QQuickItem *input = app.item("zenAddressInput");
+        QVERIFY(input);
+        QTRY_VERIFY(input->hasActiveFocus());
+        QCOMPARE(input->property("text").toString(), dir.path());
+        QCOMPARE(input->property("selectedText").toString(), dir.path());
+
+        // A typed path navigates and gives focus back.
+        input->setProperty("text", dir.path() + "/sub");
+        QTest::keyClick(app.window, Qt::Key_Return);
+        QTRY_COMPARE(app.tabModel->activeTab()->currentPath(), dir.path() + "/sub");
+        QTRY_VERIFY(!input->hasActiveFocus());
+
+        // Words search the current folder.
+        app.tabModel->activeTab()->navigateTo(dir.path());
+        QTRY_COMPARE(app.tabModel->activeTab()->currentPath(), dir.path());
+        QTest::keyClick(app.window, Qt::Key_L, Qt::ControlModifier);
+        QTRY_VERIFY(input->hasActiveFocus());
+        for (const QChar c : QStringLiteral("readme")) QTest::keyClick(app.window, c.toLatin1());
+        QTRY_VERIFY(app.window->property("searchMode").toBool());
+        QTRY_COMPARE(app.searchProxy->property("searchQuery").toString(), QStringLiteral("readme"));
+        QVERIFY(input->hasActiveFocus());   // typing stays in the address bar
+        QTest::keyClick(app.window, Qt::Key_Return);
+        QTRY_VERIFY(!input->hasActiveFocus());
+        QVERIFY(app.window->property("searchMode").toBool());
+
+        // Escape leaves the path alone and closes a search the bar started.
+        QVERIFY(QMetaObject::invokeMethod(app.window, "closeSearch", Q_ARG(QVariant, QVariant())));
+        QTRY_VERIFY(!app.window->property("searchMode").toBool());
+        QTest::keyClick(app.window, Qt::Key_L, Qt::ControlModifier);
+        QTRY_VERIFY(input->hasActiveFocus());
+        for (const QChar c : QStringLiteral("zzz")) QTest::keyClick(app.window, c.toLatin1());
+        QTRY_VERIFY(app.window->property("searchMode").toBool());
+        QTest::keyClick(app.window, Qt::Key_Escape);
+        QTRY_VERIFY(!input->hasActiveFocus());
+        QTRY_VERIFY(!app.window->property("searchMode").toBool());
+        QCOMPARE(app.tabModel->activeTab()->currentPath(), dir.path());
+    }
+
+    void testZenEssentialsTilesNavigateAndSkipMissing()
+    {
+        App app;
+        QVERIFY(app.load());
+        QTemporaryDir dir;
+        QVERIFY(QDir().mkpath(dir.path() + "/alpha"));
+        QVERIFY(QDir().mkpath(dir.path() + "/beta"));
+        const QStringList essentials{dir.path() + "/alpha", dir.path() + "/missing", dir.path() + "/beta"};
+        QVERIFY(QMetaObject::invokeMethod(configOf(app), "saveZenEssentials", Q_ARG(QStringList, essentials)));
+        setLayout(app, "zen");
+        QTRY_VERIFY(shown(app.item("zenSidebar")));
+
+        QTRY_VERIFY(shown(app.item("zenEssential_alpha")));
+        QVERIFY(shown(app.item("zenEssential_beta")));
+        QVERIFY(!app.item("zenEssential_missing"));
+
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, app.center(app.item("zenEssential_alpha")));
+        QTRY_COMPARE(app.tabModel->activeTab()->currentPath(), dir.path() + "/alpha");
+        QTRY_VERIFY(app.item("zenEssential_alpha")->property("current").toBool());
+
+        const int before = app.tabModel->rowCount();
+        QTest::mouseClick(app.window, Qt::MiddleButton, {}, app.center(app.item("zenEssential_beta")));
+        QTRY_COMPARE(app.tabModel->rowCount(), before + 1);
+        QTRY_COMPARE(app.tabModel->activeTab()->currentPath(), dir.path() + "/beta");
+
+        // Removing one rewrites the list.
+        QVERIFY(QMetaObject::invokeMethod(app.window, "removeZenEssential",
+                                          Q_ARG(QVariant, dir.path() + "/alpha")));
+        QTRY_VERIFY(!app.item("zenEssential_alpha"));
+        QCOMPARE(configOf(app)->property("zenEssentials").toStringList(),
+                 QStringList({dir.path() + "/missing", dir.path() + "/beta"}));
+    }
+
     void testSettingsAboutShowsVersion()
     {
         QCoreApplication::setApplicationVersion(QStringLiteral("v9.9.9-test"));
