@@ -985,6 +985,69 @@ private slots:
         QCOMPARE(panel->property("draftZenShowStatusBar").toBool(), true);
     }
 
+    void testZenCompactRevealHasNoGap()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "zen");
+        QTRY_VERIFY(shown(app.item("zenSidebar")));
+        QQuickItem *sidebar = app.item("zenSidebar");
+        const int midY = app.window->height() / 2;
+        QTest::mouseMove(app.window, QPoint(app.window->width() / 2, midY));
+        QVERIFY(QMetaObject::invokeMethod(app.window, "toggleZenCompact"));
+        QTRY_VERIFY(!onScreen(app, sidebar));
+        const QVariantMap reduce{{"reduceMotion", true}};
+        QVERIFY(QMetaObject::invokeMethod(configOf(app), "saveSettings", Q_ARG(QVariantMap, reduce)));
+        QTest::mouseMove(app.window, QPoint(2, midY));
+        QTRY_VERIFY(onScreen(app, sidebar));
+        // Moving slowly right from the edge towards the sidebar keeps it:
+        // it must never start to hide on the way.
+        for (int x = 3; x <= 12; ++x) {
+            QTest::mouseMove(app.window, QPoint(x, midY));
+            QTest::qWait(20);
+            QVERIFY2(app.window->property("zenSidebarShown").toBool(), qPrintable(QStringLiteral("hid at x=%1").arg(x)));
+        }
+        QTest::qWait(300);
+        QVERIFY(onScreen(app, sidebar));
+        QCOMPARE(app.window->property("zenSidebarShown").toBool(), true);
+    }
+
+    void testZenEmptyEssentialsKeepsADropZone()
+    {
+        App app;
+        QVERIFY(app.load());
+        QVERIFY(QMetaObject::invokeMethod(configOf(app), "saveZenEssentials", Q_ARG(QStringList, QStringList())));
+        setLayout(app, "zen");
+        QTRY_VERIFY(shown(app.item("zenSidebar")));
+        QQuickItem *drop = nullptr;
+        QTRY_VERIFY((drop = app.item("zenEssentialsDrop")) && shown(drop));
+        QVERIFY(drop->height() >= 30);
+    }
+
+    void testZenEssentialDeletedWhileRunningDisappears()
+    {
+        App app;
+        QVERIFY(app.load());
+        QTemporaryDir dir;
+        QVERIFY(QDir().mkpath(dir.path() + "/alpha"));
+        QVERIFY(QDir().mkpath(dir.path() + "/beta"));
+        const QStringList essentials{dir.path() + "/alpha", dir.path() + "/beta"};
+        QVERIFY(QMetaObject::invokeMethod(configOf(app), "saveZenEssentials", Q_ARG(QStringList, essentials)));
+        setLayout(app, "zen");
+        QTRY_VERIFY(shown(app.item("zenEssential_alpha")));
+        const QString before = app.tabModel->activeTab()->currentPath();
+        // Let the grid settle on the open folder (it looks at the disk then).
+        QTRY_COMPARE(app.item("zenEssentials")->property("currentPath").toString(), before);
+        QTest::qWait(800);   // let the config file watcher re-read what the test just saved
+        QVERIFY(QDir(dir.path() + "/alpha").removeRecursively());
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, app.center(app.item("zenEssential_alpha")));
+        QTRY_VERIFY(!app.item("zenEssential_alpha"));
+        QCOMPARE(app.tabModel->activeTab()->currentPath(), before);
+        QVERIFY(shown(app.item("zenEssential_beta")));
+        // The setting keeps the folder, so it comes back if it is recreated.
+        QCOMPARE(configOf(app)->property("zenEssentials").toStringList(), essentials);
+    }
+
     void testSettingsAboutShowsVersion()
     {
         QCoreApplication::setApplicationVersion(QStringLiteral("v9.9.9-test"));

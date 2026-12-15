@@ -5109,7 +5109,9 @@ ApplicationWindow {
         objectName: "zenRevealEdge"
         visible: root.zenEffectiveCompact
         z: 5
-        width: ZenLogic.REVEAL_EDGE
+        // Once the sidebar is out, the strip reaches it, so the pointer never
+        // crosses an unhovered gap on its way from the edge to the sidebar.
+        width: root.zenSidebarShown ? zenSidebarLoader.gap + 2 : ZenLogic.REVEAL_EDGE
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         anchors.left: root.zenSidebarOnRight ? undefined : parent.left

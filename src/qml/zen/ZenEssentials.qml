@@ -7,11 +7,17 @@ import "ZenLogic.mjs" as ZenLogic
 // across workspaces; missing folders are left out.
 Item {
     id: root
+    objectName: "zenEssentials"
 
     property var paths: []
     property string currentPath: ""
-    readonly property var tiles: ZenLogic.essentialTiles(paths, fsModel.homePath(),
-                                                         p => fileOps.pathExists(p))
+    // Bumped to look at the disk again: a folder can disappear (or come
+    // back) while HyprFM runs.
+    property int revision: 0
+    readonly property var tiles: {
+        revision
+        return ZenLogic.essentialTiles(paths, fsModel.homePath(), p => fileOps.pathExists(p))
+    }
     readonly property int columns: Math.max(1, Math.min(4, tiles.length))
     readonly property int spacing: 6
     readonly property int tileHeight: Math.round(46 * Theme.uiScale)
@@ -22,8 +28,37 @@ Item {
     signal moveRequested(string fromPath, string toPath)
     signal addRequested(string path)
 
-    implicitHeight: tiles.length === 0 ? 0
+    // With no tiles the grid stays a drop zone, so folders can be added again.
+    implicitHeight: tiles.length === 0 ? tileHeight
         : Math.ceil(tiles.length / columns) * (tileHeight + spacing) - spacing
+
+    function refresh() {
+        revision++
+    }
+
+    // Look again whenever a folder opens: never in the middle of a click on
+    // the grid, so a tile cannot move under the pointer between press and
+    // release.
+    onCurrentPathChanged: refresh()
+
+    Rectangle {
+        objectName: "zenEssentialsDrop"
+        visible: root.tiles.length === 0
+        anchors.fill: parent
+        radius: Theme.radiusMedium
+        color: "transparent"
+        border.width: 1
+        border.color: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.15)
+        Text {
+            anchors.centerIn: parent
+            width: parent.width - 16
+            horizontalAlignment: Text.AlignHCenter
+            elide: Text.ElideRight
+            text: "Drop folders here for Essentials"
+            color: Theme.subtext
+            font.pointSize: Theme.fontSmall
+        }
+    }
 
     function tileAt(sceneX, sceneY) {
         const p = grid.mapFromItem(null, sceneX, sceneY)
@@ -75,6 +110,8 @@ Item {
                             root.tileMiddleClicked(tile.modelData.path)
                         else if (button === Qt.RightButton)
                             root.tileContextRequested(tile.modelData.path, eventPoint.scenePosition)
+                        else if (!fileOps.pathExists(tile.modelData.path))
+                            Qt.callLater(root.refresh)   // deleted since: drop the tile once this click is done
                         else
                             root.tileClicked(tile.modelData.path)
                     }
