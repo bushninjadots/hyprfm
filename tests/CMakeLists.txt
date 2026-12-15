@@ -25,6 +25,11 @@ target_compile_definitions(tst_themeloader PRIVATE
 target_link_libraries(tst_themeloader PRIVATE Qt6::Test Qt6::Core Qt6::Gui Qt6::Qml)
 add_test(NAME tst_themeloader COMMAND tst_themeloader)
 
+add_executable(tst_zenlogic tst_zenlogic.cpp)
+target_compile_definitions(tst_zenlogic PRIVATE QML_SOURCE_DIR="${CMAKE_SOURCE_DIR}/src/qml")
+target_link_libraries(tst_zenlogic PRIVATE Qt6::Test Qt6::Core Qt6::Qml)
+add_test(NAME tst_zenlogic COMMAND tst_zenlogic)
+
 add_executable(tst_knowledgestore tst_knowledgestore.cpp
     ${CMAKE_SOURCE_DIR}/src/services/knowledgestore.cpp
 )

@@ -114,6 +114,7 @@ list(APPEND hyprfm_qml_module_args
         qml/components/Breadcrumb.qml
         qml/components/Toolbar.qml
         qml/components/HoverRect.qml
+        qml/zen/ZenLogic.mjs
         qml/views/FileViewContainer.qml
         qml/views/FileGridView.qml
         qml/views/FileDetailedView.qml
