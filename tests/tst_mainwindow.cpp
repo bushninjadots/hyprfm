@@ -620,6 +620,10 @@ private slots:
         QTRY_COMPARE(app.window->height() - sceneRect(card).bottom(), 8.0);
         QTRY_COMPARE(app.window->width() - sceneRect(card).right(), 8.0);
         QTRY_COMPARE(sceneRect(card).left() - sceneRect(sidebar).right(), 8.0);
+        if (qEnvironmentVariableIsSet("HYPRFM_TEST_SIDEBAR_WIDTH")) {
+            app.window->setProperty("sidebarWidth", qEnvironmentVariableIntValue("HYPRFM_TEST_SIDEBAR_WIDTH"));
+            QTest::qWait(200);
+        }
         if (qEnvironmentVariableIsSet("HYPRFM_TEST_GRAB_ZEN")) {
             QTest::qWait(600);
             app.window->grabWindow().save(qEnvironmentVariable("HYPRFM_TEST_GRAB_ZEN"));
@@ -1046,6 +1050,58 @@ private slots:
         QVERIFY(shown(app.item("zenEssential_beta")));
         // The setting keeps the folder, so it comes back if it is recreated.
         QCOMPARE(configOf(app)->property("zenEssentials").toStringList(), essentials);
+    }
+
+    // Narrowest sidebar (160 px) with a close button: no two controls in the
+    // top row overlap, nothing leaves the sidebar, and Essentials stay one
+    // compact row instead of a tall stack.
+    void testZenNarrowSidebarNothingOverlaps()
+    {
+        App app;
+        QVERIFY(app.load());
+        const QVariantMap wc{{"showWindowControls", true}, {"windowButtonLayout", ":close"}};
+        QVERIFY(QMetaObject::invokeMethod(configOf(app), "saveSettings", Q_ARG(QVariantMap, wc)));
+        setLayout(app, "zen");
+        QQuickItem *sidebar = nullptr;
+        QTRY_VERIFY((sidebar = app.item("zenSidebar")) && shown(sidebar));
+        app.window->setProperty("sidebarWidth", 160);
+        QTRY_COMPARE(qRound(sceneRect(sidebar).width()), 160);
+        QTest::mouseMove(app.window, QPoint(app.window->width() / 2, app.window->height() / 2));   // no hover growth
+        QTest::qWait(300);
+
+        const QRectF side = sceneRect(sidebar);
+        // Walks the visual tree: Repeater delegates aren't QObject children.
+        std::function<QQuickItem *(QQuickItem *, const QString &)> findItem =
+            [&](QQuickItem *from, const QString &name) -> QQuickItem * {
+            for (QQuickItem *child : from->childItems()) {
+                if (child->objectName() == name)
+                    return child;
+                if (QQuickItem *hit = findItem(child, name))
+                    return hit;
+            }
+            return nullptr;
+        };
+        auto inSidebar = [&](const char *name) { return findItem(sidebar, QString::fromLatin1(name)); };
+        QList<QRectF> top;
+        for (const char *name : {"zenBack", "zenForward", "zenUp", "zenCompactButton", "windowButton_close"}) {
+            QQuickItem *it = inSidebar(name);
+            if (!it || !shown(it))
+                continue;
+            const QRectF r = sceneRect(it);
+            QVERIFY2(side.contains(r), name);
+            for (const QRectF &o : top)
+                QVERIFY2(!r.intersects(o), name);
+            top.append(r);
+        }
+        QVERIFY(inSidebar("zenCompactButton") && shown(inSidebar("zenCompactButton")));
+        QVERIFY(inSidebar("windowButton_close") && shown(inSidebar("windowButton_close")));
+
+        QQuickItem *home = app.item("zenEssential_Home");
+        QQuickItem *pictures = app.item("zenEssential_Pictures");
+        QVERIFY(home && pictures);
+        QCOMPARE(sceneRect(home).top(), sceneRect(pictures).top());   // one row
+        QVERIFY(side.contains(sceneRect(pictures)));
+        QVERIFY(!sceneRect(home).intersects(sceneRect(app.item("zenEssential_Downloads"))));
     }
 
     void testSettingsAboutShowsVersion()

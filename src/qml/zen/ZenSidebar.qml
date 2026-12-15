@@ -69,6 +69,8 @@ Item {
         ZenTopRow {
             id: topRow
             Layout.fillWidth: true
+            Layout.maximumWidth: column.width
+            availableWidth: column.width
         }
 
         ZenAddressBar {

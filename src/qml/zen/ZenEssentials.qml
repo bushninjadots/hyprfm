@@ -18,12 +18,16 @@ Item {
         revision
         return ZenLogic.essentialTiles(paths, fsModel.homePath(), p => fileOps.pathExists(p))
     }
-    readonly property int spacing: 8
-    // Each tile needs room for its name: as many columns as fit, up to 4.
+    // Named tiles while two fit side by side; narrower than that the grid
+    // turns into one row of small icon tiles (names on hover), as in Zen.
     readonly property int minTileWidth: Math.round(80 * Theme.uiScale)
+    readonly property int minIconTileWidth: Math.round(30 * Theme.uiScale)
+    readonly property bool labelled: tiles.length <= 1
+        || Math.floor((width + 8) / (minTileWidth + 8)) >= 2
+    readonly property int spacing: labelled ? 8 : 6
     readonly property int columns: Math.max(1, Math.min(4, tiles.length,
-        Math.floor((width + spacing) / (minTileWidth + spacing))))
-    readonly property int tileHeight: Math.round(58 * Theme.uiScale)
+        Math.floor((width + spacing) / ((labelled ? minTileWidth : minIconTileWidth) + spacing))))
+    readonly property int tileHeight: Math.round((labelled ? 58 : 38) * Theme.uiScale)
 
     signal tileClicked(string path)
     signal tileMiddleClicked(string path)
@@ -100,17 +104,18 @@ Item {
 
                 Column {
                     anchors.centerIn: parent
-                    width: parent.width - 12
+                    width: parent.width - (root.labelled ? 12 : 4)
                     spacing: 5
 
                     ZenFolderIcon {
                         anchors.horizontalCenter: parent.horizontalCenter
                         kind: tile.modelData.icon
                         path: tile.modelData.path
-                        size: Math.round(20 * Theme.uiScale)
+                        size: Math.round((root.labelled ? 20 : 17) * Theme.uiScale)
                         color: tile.current ? Theme.accent : Theme.text
                     }
                     Text {
+                        visible: root.labelled
                         width: parent.width
                         horizontalAlignment: Text.AlignHCenter
                         textFormat: Text.PlainText
@@ -149,7 +154,7 @@ Item {
                 }
 
                 ToolTip {
-                    visible: tileHover.hovered && !reorder.active
+                    visible: tileHover.hovered && !reorder.active && !root.labelled
                     delay: 600
                     text: tile.modelData.name
                 }

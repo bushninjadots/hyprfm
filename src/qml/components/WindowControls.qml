@@ -7,6 +7,7 @@ Row {
     id: root
 
     property var buttons: []
+    property int buttonSize: Theme.controlSize
 
     signal closeRequested()
     signal minimizeRequested()
@@ -19,7 +20,7 @@ Row {
         delegate: HoverRect {
             required property string modelData
             objectName: "windowButton_" + modelData
-            width: Theme.controlSize; height: Theme.controlSize
+            width: root.buttonSize; height: root.buttonSize
             tooltip: modelData === "close" ? "Close" : modelData === "minimize" ? "Minimize" : "Maximize"
             color: modelData === "close" && hovered
                 ? Qt.rgba(Theme.error.r, Theme.error.g, Theme.error.b, 0.9)
