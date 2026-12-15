@@ -120,6 +120,7 @@ list(APPEND hyprfm_qml_module_args
         qml/zen/ZenTopRow.qml
         qml/zen/ZenAddressBar.qml
         qml/zen/ZenEssentials.qml
+        qml/zen/ZenTabList.qml
         qml/components/WindowControls.qml
         qml/views/FileViewContainer.qml
         qml/views/FileGridView.qml

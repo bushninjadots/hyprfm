@@ -760,6 +760,65 @@ private slots:
                  QStringList({dir.path() + "/missing", dir.path() + "/beta"}));
     }
 
+    void testZenTabsFollowTheModel()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "zen");
+        QTRY_VERIFY(shown(app.item("zenSidebar")));
+        QQuickItem *list = app.item("zenTabList");
+        QVERIFY(list);
+        QTRY_COMPARE(list->property("count").toInt(), app.tabModel->rowCount());
+
+        const int before = app.tabModel->rowCount();
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, app.center(app.item("zenNewTab")));
+        QTRY_COMPARE(app.tabModel->rowCount(), before + 1);
+        QTRY_COMPARE(list->property("count").toInt(), before + 1);
+        QCOMPARE(app.tabModel->activeIndex(), before);
+        QTRY_VERIFY(app.item(QStringLiteral("zenTab_%1").arg(before))->property("current").toBool());
+
+        QTest::mouseClick(app.window, Qt::LeftButton, {}, app.center(app.item("zenTab_0")));
+        QTRY_COMPARE(app.tabModel->activeIndex(), 0);
+
+        // Middle-click closes.
+        QTest::mouseClick(app.window, Qt::MiddleButton, {}, app.center(app.item(QStringLiteral("zenTab_%1").arg(before))));
+        QTRY_COMPARE(app.tabModel->rowCount(), before);
+
+        // Reorders follow the model.
+        QTemporaryDir a, b;
+        app.tabModel->activeTab()->navigateTo(a.path());
+        app.tabModel->openPath(b.path());
+        QTRY_COMPARE(app.tabModel->rowCount(), before + 1);
+        const QString t0 = app.tabModel->data(app.tabModel->index(0), Qt::UserRole + 1).toString();
+        const QString t1 = app.tabModel->data(app.tabModel->index(1), Qt::UserRole + 1).toString();
+        QVERIFY(t0 != t1);
+        auto titleOf = [&](int i) {
+            QQuickItem *row = app.item(QStringLiteral("zenTab_%1").arg(i));
+            return row ? row->property("title").toString() : QString();
+        };
+        QTRY_COMPARE(titleOf(0), t0);
+        app.tabModel->moveTab(0, 1);
+        QTRY_COMPARE(titleOf(0), t1);
+        QTRY_COMPARE(titleOf(1), t0);
+
+        // Ctrl+W closes the active tab here too.
+        const int count = app.tabModel->rowCount();
+        QTest::keyClick(app.window, Qt::Key_W, Qt::ControlModifier);
+        QTRY_COMPARE(app.tabModel->rowCount(), count - 1);
+        QTRY_COMPARE(list->property("count").toInt(), count - 1);
+
+        // Fifty tabs: the active one is scrolled into view.
+        while (app.tabModel->rowCount() < 50)
+            app.tabModel->addTab();
+        app.tabModel->setActiveIndex(0);
+        app.tabModel->setActiveIndex(49);
+        QQuickItem *last = nullptr;
+        QTRY_VERIFY((last = app.item("zenTab_49")) && last->isVisible());
+        const QRectF r = last->mapRectToItem(list, last->boundingRect());
+        QVERIFY2(r.top() >= -0.5 && r.bottom() <= list->height() + 0.5,
+                 qPrintable(QStringLiteral("row at %1..%2, list height %3").arg(r.top()).arg(r.bottom()).arg(list->height())));
+    }
+
     void testSettingsAboutShowsVersion()
     {
         QCoreApplication::setApplicationVersion(QStringLiteral("v9.9.9-test"));

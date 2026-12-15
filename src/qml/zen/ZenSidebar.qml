@@ -58,9 +58,10 @@ Item {
             Layout.topMargin: 4
         }
 
-        Item {
+        ZenTabList {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.topMargin: 4
         }
     }
 
