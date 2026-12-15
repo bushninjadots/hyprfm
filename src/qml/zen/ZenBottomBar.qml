@@ -9,6 +9,8 @@ import HyprFM
 RowLayout {
     id: root
 
+    readonly property bool menuOpen: menu.opened
+
     signal deviceActivated(int index, bool mounted, string mountPoint, string backend)
     signal trashRequested()
     signal recentsRequested()

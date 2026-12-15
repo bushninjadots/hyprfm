@@ -8,6 +8,7 @@ import HyprFM
 import "components" as Components
 import "knowledge" as Knowledge
 import "zen" as Zen
+import "zen/ZenLogic.mjs" as ZenLogic
 import Quill as Q
 
 ApplicationWindow {
@@ -148,6 +149,7 @@ ApplicationWindow {
 
     // Force initial load after QML is fully set up
     Component.onCompleted: {
+        root.zenCompact = config.zenCompactOnStart
         if (config.configError)
             toast.show(config.configError, "error")
         if (tabModel.activeTab) {
@@ -178,6 +180,25 @@ ApplicationWindow {
     // a floating content card. Same models, views and handlers as classic.
     readonly property bool zenLayout: config.layout === "zen"
     readonly property bool zenAddressEditing: zenSidebarLoader.item ? zenSidebarLoader.item.addressBar.editing : false
+    readonly property bool zenSidebarOnRight: config.sidebarPosition === "right"
+    // Compact mode (Ctrl+Alt+C, as in Zen): the sidebar hides and the card
+    // fills the window; the window edge, or Ctrl+L, brings it back. Narrow
+    // windows go compact instead of losing the sidebar.
+    property bool zenCompact: false
+    readonly property bool zenEffectiveCompact: zenLayout && (zenCompact || windowTooNarrowForSidebar)
+    readonly property bool zenSidebarShown: ZenLogic.compactSidebarVisible({
+        compact: zenEffectiveCompact,
+        pointerX: zenEdgeHover.hovered ? (zenSidebarOnRight ? width - 1 : 1) : -1,
+        windowWidth: width,
+        sidebarWidth: sidebarWidth,
+        onRight: zenSidebarOnRight,
+        hovered: !!zenSidebarLoader.item && zenSidebarLoader.item.engaged,
+        keyboardReveal: zenAddressEditing
+    })
+
+    function toggleZenCompact() {
+        zenCompact = !zenCompact
+    }
 
     function focusZenAddressBar() {
         if (zenSidebarLoader.item)
@@ -4001,7 +4022,13 @@ ApplicationWindow {
     // Toggle sidebar
     Shortcut {
         sequence: config.shortcutMap["toggle_sidebar"]
-        onActivated: root.toggleSidebar()
+        onActivated: root.zenLayout ? root.toggleZenCompact() : root.toggleSidebar()
+    }
+
+    Shortcut {
+        sequence: config.shortcutMap["toggle_compact"]
+        enabled: root.zenLayout
+        onActivated: root.toggleZenCompact()
     }
 
     Shortcut {
@@ -4523,70 +4550,13 @@ ApplicationWindow {
         LayoutMirroring.enabled: config.sidebarPosition === "right"
         LayoutMirroring.childrenInherit: false
 
-        // Zen sidebar (only built in the Zen layout)
-        Loader {
-            id: zenSidebarLoader
-            active: root.zenLayout
-            visible: active
-            Layout.preferredWidth: root.sidebarWidth
+        // Room for the Zen sidebar; empty in compact mode, where the sidebar
+        // floats over the card instead.
+        Item {
+            id: zenSidebarSlot
+            visible: root.zenLayout
+            Layout.preferredWidth: root.zenEffectiveCompact ? 0 : root.sidebarWidth
             Layout.fillHeight: true
-            sourceComponent: Component {
-                Zen.ZenSidebar {
-                    window: root
-                    onRight: config.sidebarPosition === "right"
-                    minWidth: root.minSidebarWidth
-                    maxWidth: root.maxSidebarWidth
-                    topRow.showWindowControls: root.useIntegratedWindowControls
-                    topRow.windowButtonLayout: config.windowButtonLayout
-                    topRow.canGoBack: root.activePaneCanGoBack()
-                    topRow.canGoForward: root.activePaneCanGoForward()
-                    topRow.canGoUp: !root.isRecentsView
-                    topRow.onBackRequested: root.goActivePaneBack()
-                    topRow.onForwardRequested: root.goActivePaneForward()
-                    topRow.onUpRequested: root.goActivePaneUp()
-                    topRow.onCloseRequested: root.close()
-                    topRow.onMinimizeRequested: root.showMinimized()
-                    topRow.onMaximizeRequested: root.visibility === Window.Maximized ? root.showNormal() : root.showMaximized()
-                    addressBar.path: root.panePath(root.activePane)
-                    addressBar.onNavigateRequested: (path) => root.navigateActivePaneTo(path)
-                    addressBar.onSearchRequested: (query) => {
-                        if (!root.searchMode)
-                            root.openSearch()
-                        root.handleSearchQuery(query)
-                    }
-                    addressBar.onSearchSubmitted: root.handleSearchEnter()
-                    addressBar.onFinished: root.scheduleActivePaneFocus()
-                    addressBar.onCancelled: (closeSearch) => {
-                        if (closeSearch)
-                            root.closeSearch()
-                        root.scheduleActivePaneFocus()
-                    }
-                    essentials.paths: config.zenEssentials
-                    essentials.currentPath: root.panePath(root.activePane)
-                    essentials.onTileClicked: (path) => root.navigateActivePaneTo(path)
-                    essentials.onTileMiddleClicked: (path) => tabModel.openPath(path)
-                    essentials.onTileContextRequested: (path, position) => root.openSidebarContextMenu(
-                        { kind: "zenEssential", path: path, name: path.substring(path.lastIndexOf("/") + 1) }, position)
-                    essentials.onMoveRequested: (fromPath, toPath) => root.moveZenEssential(fromPath, toPath)
-                    essentials.onAddRequested: (path) => root.addZenEssential(path)
-                    bottomBar.onTrashRequested: root.navigateActivePaneTo(root.unifiedTrashPath)
-                    bottomBar.onRecentsRequested: root.setPaneRecents(root.activePane, true)
-                    bottomBar.onNetworkRequested: root.openRemoteConnectDialog()
-                    bottomBar.onSettingsRequested: root.openSettingsPanel()
-                    bottomBar.onDeviceActivated: (index, mounted, mountPoint, backend) => {
-                        if (mounted)
-                            root.navigateActivePaneTo(mountPoint)
-                        else if (backend === "mtp-missing")
-                            toast.show(runtimeFeatures.installHint("mtpDevice"), "info")
-                        else if (backend === "udisks2" && !runtimeFeatures.udisksctlAvailable)
-                            toast.show(runtimeFeatures.installHint("deviceMount"), "info")
-                        else
-                            devices.mount(index)   // the classic sidebar's onDeviceMounted navigates
-                    }
-                    onWidthRequested: (width) => root.sidebarWidth = root.clampedSidebarWidth(width)
-                    onWidthCommitted: config.saveSidebarWidth(root.sidebarWidth)
-                }
-            }
         }
 
         // Sidebar (full height, animated)
@@ -5131,6 +5101,106 @@ ApplicationWindow {
             visible: Layout.preferredWidth > 0
         }
     }
+
+    // Zen compact mode: the strip along the sidebar's window edge that
+    // brings the sidebar back.
+    Item {
+        id: zenRevealEdge
+        objectName: "zenRevealEdge"
+        visible: root.zenEffectiveCompact
+        z: 5
+        width: ZenLogic.REVEAL_EDGE
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.left: root.zenSidebarOnRight ? undefined : parent.left
+        anchors.right: root.zenSidebarOnRight ? parent.right : undefined
+        HoverHandler { id: zenEdgeHover }
+    }
+
+    // Zen sidebar (only built in the Zen layout). It sits over its slot in
+    // the row, or floats over the card in compact mode.
+    Loader {
+            id: zenSidebarLoader
+            objectName: "zenSidebarLoader"
+            active: root.zenLayout
+            visible: active
+            z: 6
+            readonly property real gap: root.zenEffectiveCompact ? 8 : 0
+            width: root.sidebarWidth
+            height: parent.height - 2 * gap
+            y: gap
+            x: root.zenSidebarOnRight ? parent.width - width - gap : gap
+            transform: Translate {
+                x: root.zenSidebarShown ? 0 : (root.zenSidebarOnRight ? 1 : -1) * (zenSidebarLoader.width + 16)
+                Behavior on x {
+                    NumberAnimation {
+                        duration: config.reduceMotion ? 0 : Theme.animDuration
+                        easing.type: Theme.animEasingTransition
+                        easing.bezierCurve: Theme.animBezierCurve
+                    }
+                }
+            }
+            sourceComponent: Component {
+                Zen.ZenSidebar {
+                    window: root
+                    onRight: root.zenSidebarOnRight
+                    floating: root.zenEffectiveCompact
+                    topRow.onCompactToggleRequested: root.toggleZenCompact()
+                    minWidth: root.minSidebarWidth
+                    maxWidth: root.maxSidebarWidth
+                    topRow.showWindowControls: root.useIntegratedWindowControls
+                    topRow.windowButtonLayout: config.windowButtonLayout
+                    topRow.canGoBack: root.activePaneCanGoBack()
+                    topRow.canGoForward: root.activePaneCanGoForward()
+                    topRow.canGoUp: !root.isRecentsView
+                    topRow.onBackRequested: root.goActivePaneBack()
+                    topRow.onForwardRequested: root.goActivePaneForward()
+                    topRow.onUpRequested: root.goActivePaneUp()
+                    topRow.onCloseRequested: root.close()
+                    topRow.onMinimizeRequested: root.showMinimized()
+                    topRow.onMaximizeRequested: root.visibility === Window.Maximized ? root.showNormal() : root.showMaximized()
+                    addressBar.path: root.panePath(root.activePane)
+                    addressBar.onNavigateRequested: (path) => root.navigateActivePaneTo(path)
+                    addressBar.onSearchRequested: (query) => {
+                        if (!root.searchMode)
+                            root.openSearch()
+                        root.handleSearchQuery(query)
+                    }
+                    addressBar.onSearchSubmitted: root.handleSearchEnter()
+                    addressBar.onFinished: root.scheduleActivePaneFocus()
+                    addressBar.onCancelled: (closeSearch) => {
+                        if (closeSearch)
+                            root.closeSearch()
+                        root.scheduleActivePaneFocus()
+                    }
+                    essentials.paths: config.zenEssentials
+                    essentials.currentPath: root.panePath(root.activePane)
+                    essentials.onTileClicked: (path) => root.navigateActivePaneTo(path)
+                    essentials.onTileMiddleClicked: (path) => tabModel.openPath(path)
+                    essentials.onTileContextRequested: (path, position) => root.openSidebarContextMenu(
+                        { kind: "zenEssential", path: path, name: path.substring(path.lastIndexOf("/") + 1) }, position)
+                    essentials.onMoveRequested: (fromPath, toPath) => root.moveZenEssential(fromPath, toPath)
+                    essentials.onAddRequested: (path) => root.addZenEssential(path)
+                    bottomBar.onTrashRequested: root.navigateActivePaneTo(root.unifiedTrashPath)
+                    bottomBar.onRecentsRequested: root.setPaneRecents(root.activePane, true)
+                    bottomBar.onNetworkRequested: root.openRemoteConnectDialog()
+                    bottomBar.onSettingsRequested: root.openSettingsPanel()
+                    bottomBar.onDeviceActivated: (index, mounted, mountPoint, backend) => {
+                        if (mounted)
+                            root.navigateActivePaneTo(mountPoint)
+                        else if (backend === "mtp-missing")
+                            toast.show(runtimeFeatures.installHint("mtpDevice"), "info")
+                        else if (backend === "udisks2" && !runtimeFeatures.udisksctlAvailable)
+                            toast.show(runtimeFeatures.installHint("deviceMount"), "info")
+                        else
+                            devices.mount(index)   // the classic sidebar's onDeviceMounted navigates
+                    }
+                    onWidthRequested: (width) => root.sidebarWidth = root.clampedSidebarWidth(width)
+                    onWidthCommitted: config.saveSidebarWidth(root.sidebarWidth)
+                }
+            }
+        }
+
 
     Loader {
         id: pageEditorLoader

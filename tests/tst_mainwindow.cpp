@@ -230,6 +230,16 @@ class TestMainWindow : public QObject
         return item && item->isVisible() && item->width() > 0 && item->height() > 0;
     }
 
+    static bool onScreen(App &app, QQuickItem *item)
+    {
+        if (!item || !item->isVisible())
+            return false;
+        const QRectF r = item->mapRectToScene(item->boundingRect());
+        return r.intersects(QRectF(0, 0, app.window->width(), app.window->height()))
+            && r.width() > 0;
+    }
+    static QRectF sceneRect(QQuickItem *item) { return item->mapRectToScene(item->boundingRect()); }
+
 private slots:
     void testFilePickerSaveAndOverwrite()
     {
@@ -605,13 +615,11 @@ private slots:
 
         QQuickItem *card = app.item("zenCard");
         QTRY_VERIFY(shown(card));
-        const QRectF c = card->mapRectToScene(card->boundingRect());
-        QCOMPARE(c.top(), 8.0);
-        QCOMPARE(app.window->height() - c.bottom(), 8.0);
-        QCOMPARE(app.window->width() - c.right(), 8.0);
         QQuickItem *sidebar = app.item("zenSidebar");
-        const QRectF s = sidebar->mapRectToScene(sidebar->boundingRect());
-        QCOMPARE(c.left() - s.right(), 8.0);
+        QTRY_COMPARE(sceneRect(card).top(), 8.0);
+        QTRY_COMPARE(app.window->height() - sceneRect(card).bottom(), 8.0);
+        QTRY_COMPARE(app.window->width() - sceneRect(card).right(), 8.0);
+        QTRY_COMPARE(sceneRect(card).left() - sceneRect(sidebar).right(), 8.0);
         if (qEnvironmentVariableIsSet("HYPRFM_TEST_GRAB_ZEN")) {
             QTest::qWait(600);
             app.window->grabWindow().save(qEnvironmentVariable("HYPRFM_TEST_GRAB_ZEN"));
@@ -852,6 +860,99 @@ private slots:
         pick("zenMenu_settings");
         QObject *panel = nullptr;
         QTRY_VERIFY((panel = app.window->findChild<QObject *>(QStringLiteral("settingsPanel"))));
+    }
+
+    void testZenCompactHidesAndRevealsSidebar()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "zen");
+        QTRY_VERIFY(shown(app.item("zenSidebar")));
+        QQuickItem *sidebar = app.item("zenSidebar");
+        QQuickItem *card = app.item("zenCard");
+        const int sidebarWidth = app.window->property("sidebarWidth").toInt();
+        QTRY_COMPARE(sceneRect(card).left(), sidebarWidth + 8.0);
+        QTest::mouseMove(app.window, QPoint(app.window->width() / 2, app.window->height() / 2));
+
+        QVERIFY(QMetaObject::invokeMethod(app.window, "toggleZenCompact"));
+        QTRY_COMPARE(sceneRect(card).left(), 8.0);
+        QTRY_VERIFY(!onScreen(app, sidebar));
+
+        // The window edge brings it back, floating over the card.
+        const int midY = app.window->height() / 2;
+        QTest::mouseMove(app.window, QPoint(2, midY));
+        QTRY_VERIFY(onScreen(app, sidebar));
+        QTRY_COMPARE(sceneRect(sidebar).left(), 8.0);
+        QCOMPARE(sceneRect(card).left(), 8.0);
+        if (qEnvironmentVariableIsSet("HYPRFM_TEST_GRAB_COMPACT"))
+            app.window->grabWindow().save(qEnvironmentVariable("HYPRFM_TEST_GRAB_COMPACT"));
+        QTest::mouseMove(app.window, QPoint(sidebarWidth / 2, midY));   // over the sidebar: stays
+        QTest::qWait(300);
+        QVERIFY(onScreen(app, sidebar));
+        QTest::mouseMove(app.window, QPoint(app.window->width() - 100, midY));
+        QTRY_VERIFY(!onScreen(app, sidebar));
+
+        // Ctrl+L shows it while the address bar is in use.
+        QTest::keyClick(app.window, Qt::Key_L, Qt::ControlModifier);
+        QTRY_VERIFY(onScreen(app, sidebar));
+        QTRY_VERIFY(app.item("zenAddressInput")->hasActiveFocus());
+        QTest::keyClick(app.window, Qt::Key_Escape);
+        QTRY_VERIFY(!onScreen(app, sidebar));
+
+        // Ctrl+Alt+C turns compact mode off again.
+        QTest::keyClick(app.window, Qt::Key_C, Qt::ControlModifier | Qt::AltModifier);
+        QTRY_COMPARE(sceneRect(card).left(), sidebarWidth + 8.0);
+        QTRY_VERIFY(onScreen(app, sidebar));
+        QTRY_COMPARE(sceneRect(sidebar).left(), 0.0);
+    }
+
+    void testZenNarrowWindowGoesCompact()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "zen");
+        QTRY_VERIFY(shown(app.item("zenSidebar")));
+        QQuickItem *sidebar = app.item("zenSidebar");
+        QQuickItem *card = app.item("zenCard");
+        const int threshold = configOf(app)->property("sidebarAutoHideWidth").toInt();
+        QVERIFY(threshold > 0);
+        QTest::mouseMove(app.window, QPoint(app.window->width() / 2, app.window->height() / 2));
+        app.window->setMinimumWidth(100);
+        app.window->resize(threshold - 50, app.window->height());
+        QTRY_VERIFY(app.window->property("zenEffectiveCompact").toBool());
+        QTRY_COMPARE(sceneRect(card).left(), 8.0);
+        QTRY_VERIFY(!onScreen(app, sidebar));
+        QTest::mouseMove(app.window, QPoint(2, app.window->height() / 2));
+        QTRY_VERIFY(onScreen(app, sidebar));
+
+        app.window->resize(threshold + 300, app.window->height());
+        QTRY_VERIFY(!app.window->property("zenEffectiveCompact").toBool());
+        QTRY_COMPARE(sceneRect(card).left(), app.window->property("sidebarWidth").toInt() + 8.0);
+    }
+
+    void testZenSidebarOnTheRightMirrors()
+    {
+        App app;
+        QVERIFY(app.load());
+        const QVariantMap settings{{"layout", "zen"}, {"sidebarPosition", "right"}};
+        QVERIFY(QMetaObject::invokeMethod(configOf(app), "saveSettings", Q_ARG(QVariantMap, settings)));
+        QTRY_VERIFY(shown(app.item("zenSidebar")));
+        QQuickItem *sidebar = app.item("zenSidebar");
+        QQuickItem *card = app.item("zenCard");
+        QTRY_VERIFY(sceneRect(sidebar).left() > sceneRect(card).right());
+        QCOMPARE(sceneRect(sidebar).left() - sceneRect(card).right(), 8.0);
+        QCOMPARE(sceneRect(sidebar).right(), double(app.window->width()));
+        QCOMPARE(sceneRect(card).left(), 8.0);
+
+        QTest::mouseMove(app.window, QPoint(app.window->width() / 2, app.window->height() / 2));
+        QVERIFY(QMetaObject::invokeMethod(app.window, "toggleZenCompact"));
+        QTRY_VERIFY(!onScreen(app, sidebar));
+        QTest::mouseMove(app.window, QPoint(2, app.window->height() / 2));   // wrong edge
+        QTest::qWait(300);
+        QVERIFY(!onScreen(app, sidebar));
+        QTest::mouseMove(app.window, QPoint(app.window->width() - 2, app.window->height() / 2));
+        QTRY_VERIFY(onScreen(app, sidebar));
+        QTRY_COMPARE(sceneRect(sidebar).right(), app.window->width() - 8.0);
     }
 
     void testSettingsAboutShowsVersion()

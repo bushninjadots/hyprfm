@@ -12,6 +12,10 @@ Item {
     property bool onRight: false
     property int minWidth: 160
     property int maxWidth: 480
+    // Compact mode: drawn as a panel floating over the content card.
+    property bool floating: false
+    // Pointer over it, or its menu open: keep it shown in compact mode.
+    readonly property bool engaged: sidebarHover.hovered || bottomBar.menuOpen
     property alias topRow: topRow
     property alias addressBar: addressBar
     property alias essentials: essentials
@@ -19,6 +23,25 @@ Item {
 
     signal widthRequested(int width)
     signal widthCommitted()
+
+    HoverHandler { id: sidebarHover }
+
+    Rectangle {
+        visible: root.floating
+        anchors.fill: parent
+        anchors.topMargin: 2
+        anchors.bottomMargin: -3
+        radius: Theme.radiusLarge + 1
+        color: Qt.rgba(Theme.crust.r, Theme.crust.g, Theme.crust.b, 0.35)
+    }
+    Rectangle {
+        visible: root.floating
+        anchors.fill: parent
+        radius: Theme.radiusLarge
+        color: Theme.mantle
+        border.width: 1
+        border.color: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.08)
+    }
 
     // Empty sidebar space moves the window, as the classic toolbar does.
     DragHandler {
@@ -75,6 +98,7 @@ Item {
     Item {
         id: resizeGrip
         objectName: "zenSidebarResize"
+        visible: !root.floating
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         anchors.right: root.onRight ? undefined : parent.right
