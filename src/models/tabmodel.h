@@ -1,4 +1,5 @@
 #pragma once
+#include <QVariantMap>
 
 #include <QObject>
 #include <QString>
@@ -20,6 +21,9 @@ class TabModel : public QObject
     Q_PROPERTY(bool secondaryCanGoForward READ secondaryCanGoForward NOTIFY secondaryHistoryChanged)
     Q_PROPERTY(QString sortBy READ sortBy WRITE setSortBy NOTIFY sortChanged)
     Q_PROPERTY(bool sortAscending READ sortAscending WRITE setSortAscending NOTIFY sortChanged)
+    // View and sort the session saves instead of the current ones: set while a
+    // Zen Boost changes them ({} = save the current ones).
+    Q_PROPERTY(QVariantMap sessionLayout READ sessionLayout WRITE setSessionLayout NOTIFY sessionLayoutChanged)
 
 public:
     explicit TabModel(QObject *parent = nullptr);
@@ -45,6 +49,8 @@ public:
     void setSecondaryCurrentPath(const QString &path);
     void setSortBy(const QString &column);
     void setSortAscending(bool ascending);
+    QVariantMap sessionLayout() const { return m_sessionLayout; }
+    void setSessionLayout(const QVariantMap &layout);
 
     Q_INVOKABLE void navigateTo(const QString &path);
     Q_INVOKABLE void navigateSecondaryTo(const QString &path);
@@ -66,6 +72,7 @@ signals:
     void secondaryCurrentPathChanged();
     void secondaryHistoryChanged();
     void sortChanged();
+    void sessionLayoutChanged();
 
 private:
     QString m_currentPath;
@@ -80,4 +87,5 @@ private:
     bool m_secondaryInitialized = false;
     QString m_sortBy;
     bool m_sortAscending;
+    QVariantMap m_sessionLayout;
 };

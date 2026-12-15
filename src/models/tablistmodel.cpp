@@ -274,14 +274,15 @@ QJsonArray TabListModel::saveSession() const
 {
     QJsonArray arr;
     for (const auto *tab : m_tabs) {
+        const QVariantMap own = tab->sessionLayout();
         arr.append(QJsonObject{
             {"path", tab->currentPath()},
-            {"viewMode", tab->viewMode()},
+            {"viewMode", own.value("viewMode", tab->viewMode()).toString()},
             {"splitViewEnabled", tab->splitViewEnabled()},
             {"splitOrientation", tab->splitOrientation()},
             {"secondaryPath", tab->secondaryCurrentPath()},
-            {"sortBy", tab->sortBy()},
-            {"sortAscending", tab->sortAscending()},
+            {"sortBy", own.value("sortBy", tab->sortBy()).toString()},
+            {"sortAscending", own.value("sortAscending", tab->sortAscending()).toBool()},
         });
     }
     return arr;

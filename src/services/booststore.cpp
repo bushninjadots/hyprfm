@@ -9,7 +9,21 @@
 #include <QSaveFile>
 #include <QUrl>
 
+#include <algorithm>
+#include <cmath>
+
 namespace {
+// Numbers outside what the Boost panel offers (hand-edited boosts.json) are
+// pulled back into its range.
+QVariant clampedNumber(const QString &key, double d)
+{
+    if (key == QLatin1String("tintStrength"))
+        return std::clamp(d, 0.1, 1.0);
+    if (key == QLatin1String("textScale"))
+        return std::clamp(d, 0.75, 1.5);
+    // gridColumns
+    return static_cast<int>(std::clamp(std::round(d), 1.0, 24.0));
+}
 
 const QStringList kStringKeys = {"tint", "borderColor", "fontFamily", "viewMode", "sortBy", "scheme"};
 // Colour keys hold "#rrggbb" (or "#aarrggbb"), stored lower-case, or
@@ -146,8 +160,8 @@ QVariantMap BoostStore::sanitized(const QVariantMap &boost)
         } else if (kNumberKeys.contains(key)) {
             bool ok = false;
             const double d = v.typeId() == QMetaType::QString ? 0 : v.toDouble(&ok);
-            if (ok)
-                out.insert(key, d);
+            if (ok && std::isfinite(d))
+                out.insert(key, clampedNumber(key, d));
         } else if (kBoolKeys.contains(key)) {
             if (v.typeId() == QMetaType::Bool)
                 out.insert(key, v.toBool());
@@ -301,8 +315,9 @@ void BoostStore::removeBoost(const QString &path)
 
 void BoostStore::renamePath(const QString &from, const QString &to)
 {
-    // The old path no longer exists, so it can't be canonicalised: clean it.
-    const QString oldRoot = isUri(from) ? normalizedPath(from) : QDir::cleanPath(from);
+    // The old path no longer exists, so it can't be canonicalised whole; its
+    // parent still does (home behind a symlink: /home -> /var/home).
+    const QString oldRoot = isUri(from) ? normalizedPath(from) : normalizedZapPath(from);
     const QString newRoot = normalizedPath(to);
     if (oldRoot.isEmpty() || newRoot.isEmpty() || oldRoot == newRoot)
         return;

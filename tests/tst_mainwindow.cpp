@@ -1431,6 +1431,75 @@ private slots:
         QVERIFY(swatch->property("chosen").toBool());
     }
 
+    // The session keeps the tab's own view while a Boost changes it, so quitting
+    // in a Boosted folder doesn't make the Boost's layout the normal one.
+    void testSessionKeepsOwnLayoutInBoostedFolder()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "zen");
+        QTemporaryDir dir;
+        const QString boosted = mkdirs(dir, "b");
+        TabModel *tab = app.tabModel->activeTab();
+        tab->setViewMode("grid");
+        tab->setSortBy("name");
+        tab->setSortAscending(true);
+        app.sessionState->setGridColumns(5);
+        app.boosts->setBoost(boosted, {{"viewMode", "detailed"}, {"sortBy", "size"}, {"sortAscending", false}, {"gridColumns", 9}});
+        go(app, boosted);
+        QTRY_COMPARE(tab->viewMode(), QStringLiteral("detailed"));
+        QJsonObject saved = app.tabModel->saveSession().at(0).toObject();
+        QCOMPARE(saved.value("viewMode").toString(), QStringLiteral("grid"));
+        QCOMPARE(saved.value("sortBy").toString(), QStringLiteral("name"));
+        QCOMPARE(saved.value("sortAscending").toBool(), true);
+        QCOMPARE(app.sessionState->sessionGridColumns(), 5);
+        go(app, dir.path());
+        QTRY_COMPARE(tab->viewMode(), QStringLiteral("grid"));
+        saved = app.tabModel->saveSession().at(0).toObject();
+        QCOMPARE(saved.value("viewMode").toString(), QStringLiteral("grid"));
+        QCOMPARE(app.sessionState->sessionGridColumns(), 5);
+    }
+
+    // Opening a zapped folder never lists its zapped files, not even briefly.
+    void testZappedFileNeverListedOnEntry()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "zen");
+        QTemporaryDir dir;
+        const QString z = mkdirs(dir, "z");
+        for (const char *name : {"keep.txt", "junk.log"}) {
+            QFile f(z + "/" + name);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+        }
+        app.boosts->setBoost(z, {{"zapPatterns", QStringList{"*.log"}}});
+        auto *fs = app.engine.rootContext()->contextProperty("fsModel").value<QAbstractItemModel *>();
+        QVERIFY(fs);
+        const int nameRole = fs->roleNames().key("fileName");
+        bool listed = false;
+        auto check = [&] {
+            for (int r = 0; r < fs->rowCount(); ++r)
+                if (fs->index(r, 0).data(nameRole).toString() == QLatin1String("junk.log"))
+                    listed = true;
+        };
+        QObject::connect(fs, &QAbstractItemModel::modelReset, fs, check);
+        QObject::connect(fs, &QAbstractItemModel::rowsInserted, fs, check);
+        QObject::connect(fs, &QAbstractItemModel::layoutChanged, fs, check);
+        go(app, z);
+        QTRY_COMPARE(fs->rowCount(), 1);
+        QTest::qWait(300);
+        check();
+        QVERIFY(!listed);
+        // Coming back, when the listing may already be cached.
+        go(app, dir.path());
+        QTRY_COMPARE(fs->rowCount(), 1);
+        go(app, z);
+        QTRY_COMPARE(app.tabModel->activeTab()->currentPath(), z);
+        QTest::qWait(300);
+        check();
+        QVERIFY(!listed);
+    }
+
     void testBoostPanelTintSwatchSaves()
     {
         App app;

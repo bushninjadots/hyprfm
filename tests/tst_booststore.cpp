@@ -175,6 +175,39 @@ private slots:
         QVERIFY(!store.boostFor(a).contains("borderColor"));
     }
 
+    // Hand-edited numbers are pulled into the range the panel offers.
+    void testNumbersKeptInRange()
+    {
+        BoostStore store(storePath());
+        const QString a = folder("range");
+        store.setBoost(a, {{"tintStrength", 5.0}, {"textScale", 0.1}, {"gridColumns", 999.4}});
+        QCOMPARE(store.boostFor(a).value("tintStrength").toDouble(), 1.0);
+        QCOMPARE(store.boostFor(a).value("textScale").toDouble(), 0.75);
+        QCOMPARE(store.boostFor(a).value("gridColumns").toInt(), 24);
+        store.setBoost(a, {{"tintStrength", -2.0}, {"textScale", 9.0}, {"gridColumns", 0.0}});
+        QCOMPARE(store.boostFor(a).value("tintStrength").toDouble(), 0.1);
+        QCOMPARE(store.boostFor(a).value("textScale").toDouble(), 1.5);
+        QCOMPARE(store.boostFor(a).value("gridColumns").toInt(), 1);
+    }
+
+    // Home behind a symlink (/home -> /var/home): the rename dialog passes the
+    // link path, the Boost is stored under the real one.
+    void testRenameThroughSymlinkedParent()
+    {
+        const QString real = folder("realhome");
+        const QString link = m_dir.path() + "/linkhome";
+        QFile::remove(link);
+        QVERIFY(QFile::link(real, link));
+        QVERIFY(QDir().mkpath(real + "/old"));
+        BoostStore store(storePath());
+        store.setBoost(link + "/old", {{"tint", "#112233"}});
+        QVERIFY(store.hasBoost(real + "/old"));
+        QVERIFY(QDir().rename(real + "/old", real + "/new"));
+        store.renamePath(link + "/old", link + "/new");
+        QVERIFY(store.hasBoost(real + "/new"));
+        QVERIFY(!store.boostFor(real + "/new").isEmpty());
+    }
+
     void testRemoveBoost()
     {
         BoostStore store(storePath());

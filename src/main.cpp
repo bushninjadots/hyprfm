@@ -1341,7 +1341,7 @@ int main(int argc, char *argv[])
         QJsonObject session;
         session["tabs"] = sessionWindow->tabModel->saveSession();
         session["activeTab"] = sessionWindow->tabModel->activeIndex();
-        session["gridColumns"] = sessionWindow->sessionState->gridColumns();
+        session["gridColumns"] = sessionWindow->sessionState->sessionGridColumns();
         session["rowHeightDetailed"] = sessionWindow->sessionState->rowHeightDetailed();
         session["rowHeightMiller"] = sessionWindow->sessionState->rowHeightMiller();
         sessionWindow->sessionState->saveInspectorState(&session);

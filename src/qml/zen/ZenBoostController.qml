@@ -124,6 +124,7 @@ Item {
             _restoreLayout()
             _savedLayout = _entryTab === tab && _entryLayout !== null ? _entryLayout : _layoutOf(tab)
             _savedLayoutTab = tab
+            _publishSaved(tab, _savedLayout)
         }
         if (e.viewMode)
             tab.viewMode = e.viewMode
@@ -151,6 +152,7 @@ Item {
         const t = _savedLayoutTab
         _savedLayout = null
         _savedLayoutTab = null
+        _publishSaved(t, null)
         if (t) {
             t.viewMode = saved.viewMode
             t.sortBy = saved.sortBy
@@ -158,6 +160,19 @@ Item {
         }
         if (typeof sessionState !== "undefined" && sessionState)
             sessionState.gridColumns = saved.gridColumns
+    }
+
+    // The session saves the tab's own layout, not the Boost's, so quitting in
+    // a Boosted folder doesn't make the Boost's view the normal one.
+    function _publishSaved(t, layout) {
+        if (t)
+            t.sessionLayout = layout ? {
+                viewMode: layout.viewMode,
+                sortBy: layout.sortBy,
+                sortAscending: layout.sortAscending
+            } : ({})
+        if (typeof sessionState !== "undefined" && sessionState)
+            sessionState.savedGridColumns = layout ? layout.gridColumns : -1
     }
 
     function _applyFocus(e) {
@@ -253,6 +268,7 @@ Item {
         if (_savedLayout === null && _entryLayout !== null && _entryTab === tab) {
             _savedLayout = _entryLayout
             _savedLayoutTab = tab
+            _publishSaved(tab, _savedLayout)
         }
         boosts.setBoost(sourcePath, next)
     }

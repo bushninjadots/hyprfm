@@ -286,3 +286,11 @@ void TabModel::resetSecondaryTo(const QString &path)
     if (historyChanged)
         emit secondaryHistoryChanged();
 }
+
+void TabModel::setSessionLayout(const QVariantMap &layout)
+{
+    if (m_sessionLayout == layout)
+        return;
+    m_sessionLayout = layout;
+    emit sessionLayoutChanged();
+}
