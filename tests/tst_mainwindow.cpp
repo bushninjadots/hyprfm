@@ -955,6 +955,36 @@ private slots:
         QTRY_COMPARE(sceneRect(sidebar).right(), app.window->width() - 8.0);
     }
 
+    void testSettingsLayoutRoundTrips()
+    {
+        App app;
+        QVERIFY(app.load());
+        QVERIFY(QMetaObject::invokeMethod(app.window, "openSettingsPanel"));
+        QObject *panel = app.window->findChild<QObject *>(QStringLiteral("settingsPanel"));
+        QVERIFY(panel);
+        QCOMPARE(panel->property("draftLayout").toString(), QStringLiteral("classic"));
+        QVERIFY(QMetaObject::invokeMethod(panel, "showSection", Q_ARG(QVariant, 1)));
+        auto *panelWindow = qobject_cast<QQuickWindow *>(panel);
+        QVERIFY(panelWindow);
+        QTRY_VERIFY(panelWindow->findChild<QObject *>(QStringLiteral("layoutDropdown")));
+
+        panel->setProperty("draftLayout", QStringLiteral("zen"));
+        panel->setProperty("draftZenCompactOnStart", true);
+        panel->setProperty("draftZenShowStatusBar", false);
+        QVERIFY(QMetaObject::invokeMethod(panel, "applySettingsNow"));
+        QObject *config = configOf(app);
+        QTRY_COMPARE(config->property("layout").toString(), QStringLiteral("zen"));
+        QCOMPARE(config->property("zenCompactOnStart").toBool(), true);
+        QCOMPARE(config->property("zenShowStatusBar").toBool(), false);
+        QTRY_VERIFY(shown(app.item("zenSidebar")));
+        QTRY_VERIFY(!app.item("statusBar")->isVisible());
+
+        QVERIFY(QMetaObject::invokeMethod(panel, "resetToDefaults"));
+        QCOMPARE(panel->property("draftLayout").toString(), QStringLiteral("classic"));
+        QCOMPARE(panel->property("draftZenCompactOnStart").toBool(), false);
+        QCOMPARE(panel->property("draftZenShowStatusBar").toBool(), true);
+    }
+
     void testSettingsAboutShowsVersion()
     {
         QCoreApplication::setApplicationVersion(QStringLiteral("v9.9.9-test"));

@@ -103,6 +103,9 @@ Window {
     readonly property var quickAccessNames: ["Home", "Recents", "Trash", "Network", "Pictures", "Downloads"]
     property var draftHiddenQuickAccess: config.hiddenQuickAccess
     property string draftSidebarPosition: config.sidebarPosition
+    property string draftLayout: config.layout
+    property bool draftZenCompactOnStart: config.zenCompactOnStart
+    property bool draftZenShowStatusBar: config.zenShowStatusBar
     property string draftSplitOrientation: config.splitOrientation
     property int draftSidebarWidth: currentSidebarWidth
     property int draftSidebarAutoHideWidth: config.sidebarAutoHideWidth
@@ -408,6 +411,9 @@ Window {
         draftSidebarHeader = "name"
         draftHiddenQuickAccess = []
         draftSidebarPosition = defaultSidebarPosition
+        draftLayout = "classic"
+        draftZenCompactOnStart = false
+        draftZenShowStatusBar = true
         draftSplitOrientation = "vertical"
         draftSidebarWidth = defaultSidebarWidth
         draftSidebarAutoHideWidth = defaultSidebarAutoHideWidth
@@ -472,6 +478,9 @@ Window {
             draftSidebarHeader = config.sidebarHeader
             draftHiddenQuickAccess = config.hiddenQuickAccess
             draftSidebarPosition = config.sidebarPosition
+            draftLayout = config.layout
+            draftZenCompactOnStart = config.zenCompactOnStart
+            draftZenShowStatusBar = config.zenShowStatusBar
             draftSplitOrientation = config.splitOrientation
             draftSidebarWidth = currentSidebarWidth
             draftSidebarAutoHideWidth = config.sidebarAutoHideWidth
@@ -562,6 +571,9 @@ Window {
             sidebarHeader: draftSidebarHeader,
             hiddenQuickAccess: draftHiddenQuickAccess,
             sidebarPosition: draftSidebarPosition,
+            layout: draftLayout,
+            zenCompactOnStart: draftZenCompactOnStart,
+            zenShowStatusBar: draftZenShowStatusBar,
             splitOrientation: draftSplitOrientation,
             sidebarWidth: draftSidebarWidth,
             sidebarAutoHideWidth: draftSidebarAutoHideWidth,
@@ -1053,6 +1065,41 @@ Window {
                 checked: root.draftSplitOrientation === "horizontal"
                 onToggled: (value) => {
                     root.draftSplitOrientation = value ? "horizontal" : "vertical"
+                    root.applySettingsNow()
+                }
+            }
+
+            Q.Dropdown {
+                objectName: "layoutDropdown"
+                Layout.fillWidth: true
+                readonly property var values: ["classic", "zen"]
+                label: "Layout"
+                model: ["Classic (toolbar tabs, places sidebar)", "Zen (sidebar with address bar and vertical tabs)"]
+                currentIndex: Math.max(0, values.indexOf(root.draftLayout))
+                onSelected: (index, _) => {
+                    root.draftLayout = values[index]
+                    root.applySettingsNow()
+                }
+            }
+
+            Q.Toggle {
+                Layout.fillWidth: true
+                label: "Zen: start in compact mode"
+                enabled: root.draftLayout === "zen"
+                checked: root.draftZenCompactOnStart
+                onToggled: (value) => {
+                    root.draftZenCompactOnStart = value
+                    root.applySettingsNow()
+                }
+            }
+
+            Q.Toggle {
+                Layout.fillWidth: true
+                label: "Zen: show status bar"
+                enabled: root.draftLayout === "zen"
+                checked: root.draftZenShowStatusBar
+                onToggled: (value) => {
+                    root.draftZenShowStatusBar = value
                     root.applySettingsNow()
                 }
             }
