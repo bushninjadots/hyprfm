@@ -123,6 +123,44 @@ private slots:
         QVERIFY(!store.hasBoost(a));   // only thisFolderOnly left → removed
     }
 
+    void testZapPathKeepsSymlinkName()
+    {
+        const QString a = folder("s");
+        QFile target(a + "/target.txt");
+        QVERIFY(target.open(QIODevice::WriteOnly));
+        target.close();
+        QVERIFY(QFile::link(a + "/target.txt", a + "/link.txt"));
+        QVERIFY(QFile::link(a, folder("") + "/alias"));
+        BoostStore store(storePath());
+        store.setBoost(a, {{"zapPaths", QStringList{a + "/link.txt", folder("") + "/alias/target.txt"}}});
+        const QStringList zapped = store.boostFor(a).value("zapPaths").toStringList();
+        QCOMPARE(zapped, QStringList({a + "/link.txt", a + "/target.txt"}));
+    }
+
+    void testWrongShapeKeptAsBad_data()
+    {
+        QTest::addColumn<QByteArray>("json");
+        QTest::newRow("boosts is a list") << QByteArray(R"({"version":1,"boosts":[]})");
+        QTest::newRow("boosts is a string") << QByteArray(R"({"version":1,"boosts":"x"})");
+        QTest::newRow("future version") << QByteArray(R"({"version":2,"boosts":{}})");
+    }
+
+    void testWrongShapeKeptAsBad()
+    {
+        QFETCH(QByteArray, json);
+        QFile f(storePath());
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(json);
+        f.close();
+        QFile::remove(storePath() + ".bad");
+        BoostStore store(storePath());
+        QVERIFY(QFile::exists(storePath() + ".bad"));
+        store.setBoost(folder("w"), {{"focus", true}});
+        QFile bad(storePath() + ".bad");
+        QVERIFY(bad.open(QIODevice::ReadOnly));
+        QCOMPARE(bad.readAll(), json);
+    }
+
     void testRemoveBoost()
     {
         BoostStore store(storePath());

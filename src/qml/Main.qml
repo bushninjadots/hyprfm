@@ -290,13 +290,35 @@ ApplicationWindow {
         if (subView && subView.clearSelection)
             subView.clearSelection()
         zapMode = true
+        zapKeyCatcher.forceActiveFocus()
     }
 
-    // In zap mode the selection a click makes is zapped and cleared again.
+    // Zap mode ends when the folder or tab changes.
+    Connections {
+        target: zenBoosts
+        function onPathChanged() { root.zapMode = false }
+        function onTabChanged() { root.zapMode = false }
+    }
+    onZapModeChanged: if (!zapMode) scheduleActivePaneFocus()
+
+    // Swallows keys during zap mode (Esc is a Shortcut, so it still works).
+    Item {
+        id: zapKeyCatcher
+        focus: false
+        Keys.onPressed: (event) => { event.accepted = root.zapMode }
+    }
+
+    // In zap mode the item a click selects is zapped and the selection cleared.
+    // Select All, multi-selections and the second pane's listing zap nothing.
     function zapSelection() {
         const subView = activeSubView()
         if (!subView || !subView.selectedIndices || subView.selectedIndices.length === 0)
             return false
+        if (subView.selectedIndices.length > 1 || activePane !== "primary") {
+            subView.clearSelection()
+            zapKeyCatcher.forceActiveFocus()
+            return true
+        }
         const model = paneModel(activePane)
         const paths = []
         for (let i = 0; i < subView.selectedIndices.length; ++i) {
@@ -306,6 +328,8 @@ ApplicationWindow {
         }
         subView.clearSelection()
         zenBoosts.zapPaths(paths)
+        // Keys go to the catcher, so arrow keys can't zap file after file.
+        zapKeyCatcher.forceActiveFocus()
         return true
     }
 

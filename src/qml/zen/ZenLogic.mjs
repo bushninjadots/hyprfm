@@ -121,7 +121,9 @@ export function tintedAccent(accent, tint, strength, base) {
         return toHex(a)
     let c = mix(a, t, s)
     if (bg && contrast(c, bg) < MIN_ACCENT_CONTRAST) {
-        const target = luminance(bg) > 0.5 ? { r: 0, g: 0, b: 0 } : { r: 1, g: 1, b: 1 }
+        // Push towards whichever end can be read against this background.
+        const black = { r: 0, g: 0, b: 0 }, white = { r: 1, g: 1, b: 1 }
+        const target = contrast(black, bg) >= contrast(white, bg) ? black : white
         for (let step = 1; step <= 20 && contrast(c, bg) < MIN_ACCENT_CONTRAST; ++step)
             c = mix(mix(a, t, s), target, step / 20)
     }

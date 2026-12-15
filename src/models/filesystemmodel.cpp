@@ -1470,6 +1470,17 @@ bool FileSystemModel::isZapped(const QString &name, const QString &path) const
 {
     if (m_zapPathSet.contains(path))
         return true;
+    // Picked zaps are stored under the folder's real path, so a folder opened
+    // through a symlink is compared by its resolved path too.
+    if (!m_zapPathSet.isEmpty() && !isRemoteRoot()) {
+        if (m_zapCanonicalKey != m_rootPath) {
+            m_zapCanonicalKey = m_rootPath;
+            m_zapCanonicalRoot = QFileInfo(m_rootPath).canonicalFilePath();
+        }
+        if (!m_zapCanonicalRoot.isEmpty() && m_zapCanonicalRoot != m_rootPath
+            && m_zapPathSet.contains(m_zapCanonicalRoot + QLatin1Char('/') + name))
+            return true;
+    }
     for (const QRegularExpression &re : m_zapRegexes) {
         if (re.match(name).hasMatch())
             return true;

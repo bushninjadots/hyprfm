@@ -43,8 +43,11 @@ private:
     void changed();
     static QVariantMap sanitized(const QVariantMap &boost);
     static QString parentOf(const QString &path);
+    static QString normalizedZapPath(const QString &path);
+    static QString normalizedPathNoResolve(const QString &path);
 
     QString m_filePath;
     QMap<QString, QVariantMap> m_boosts;
     int m_revision = 0;
+    bool m_readOnly = false;   // an unusable file could not be set aside
 };

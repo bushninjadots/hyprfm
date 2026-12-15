@@ -253,6 +253,8 @@ private:
     QStorageInfo rootStorage() const;
 
     QString m_rootPath;
+    mutable QString m_zapCanonicalKey;    // m_rootPath the resolved root below belongs to
+    mutable QString m_zapCanonicalRoot;
     QString m_entryPrefix;  // m_rootPath as an absolute path ending in '/'
     bool m_showHidden = false;
     QStringList m_zapPatterns;

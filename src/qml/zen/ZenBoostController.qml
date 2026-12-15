@@ -53,14 +53,30 @@ Item {
     Binding { target: ctl.listing; property: "zapPaths"; value: ctl._zapPaths; when: ctl.listing !== null }
     Binding { target: ctl.searchResults; property: "zapPatterns"; value: ctl._zapPatterns; when: ctl.searchResults !== null }
     Binding { target: ctl.searchResults; property: "zapPaths"; value: ctl._zapPaths; when: ctl.searchResults !== null }
+    // "show" in the status bar reveals zapped files in search results too.
+    Binding {
+        target: ctl.searchResults
+        property: "zapRevealed"
+        value: ctl.listing ? ctl.listing.zapRevealed : false
+        when: ctl.searchResults !== null
+    }
 
     // ── Font, layout and Focus: remembered on entering, restored on leaving ──
     property string _appliedKey: ""
     property var _savedLayout: null
     property QtObject _savedLayoutTab: null
     property var _savedCompact: null
+    // The tab's layout when it entered the Boosted folder, so "Keep this
+    // folder's current view" can still restore it on leaving.
+    property var _entryLayout: null
+    property QtObject _entryTab: null
 
     onEffectiveChanged: Qt.callLater(ctl._apply)
+    // Another tab under the same Boost still needs it applied to that tab.
+    onTabChanged: {
+        _appliedKey = ""
+        Qt.callLater(ctl._apply)
+    }
     // A new folder starts with its zapped files hidden again.
     onPathChanged: if (listing) listing.zapRevealed = false
 
@@ -70,6 +86,13 @@ Item {
         if (key === _appliedKey)
             return
         _appliedKey = key
+        if (!boosted) {
+            _entryLayout = null
+            _entryTab = null
+        } else if (tab && (_entryLayout === null || _entryTab !== tab)) {
+            _entryLayout = _savedLayout !== null && _savedLayoutTab === tab ? _savedLayout : _layoutOf(tab)
+            _entryTab = tab
+        }
         _applyFont(e)
         _applyLayout(e)
         _applyFocus(e)
@@ -95,12 +118,7 @@ Item {
         }
         if (_savedLayout === null || _savedLayoutTab !== tab) {
             _restoreLayout()
-            _savedLayout = {
-                viewMode: tab.viewMode,
-                sortBy: tab.sortBy,
-                sortAscending: tab.sortAscending,
-                gridColumns: typeof sessionState !== "undefined" && sessionState ? sessionState.gridColumns : 0
-            }
+            _savedLayout = _entryTab === tab && _entryLayout !== null ? _entryLayout : _layoutOf(tab)
             _savedLayoutTab = tab
         }
         if (e.viewMode)
@@ -111,6 +129,15 @@ Item {
             tab.sortAscending = e.sortAscending
         if (e.gridColumns && typeof sessionState !== "undefined" && sessionState)
             sessionState.gridColumns = e.gridColumns
+    }
+
+    function _layoutOf(t) {
+        return {
+            viewMode: t.viewMode,
+            sortBy: t.sortBy,
+            sortAscending: t.sortAscending,
+            gridColumns: typeof sessionState !== "undefined" && sessionState ? sessionState.gridColumns : 0
+        }
     }
 
     function _restoreLayout() {
@@ -218,7 +245,11 @@ Item {
         })
         if (typeof sessionState !== "undefined" && sessionState && sessionState.gridColumns > 0)
             next.gridColumns = sessionState.gridColumns
-        // The saved layout is the Boost's now: leaving restores what came before.
+        // Leaving restores the view from before the folder was entered.
+        if (_savedLayout === null && _entryLayout !== null && _entryTab === tab) {
+            _savedLayout = _entryLayout
+            _savedLayoutTab = tab
+        }
         boosts.setBoost(sourcePath, next)
     }
 }

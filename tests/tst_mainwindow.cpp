@@ -1493,6 +1493,76 @@ private slots:
         QVERIFY(app.boosts->hasBoost(newPath + "/src"));
     }
 
+    void testBoostAppliesAcrossTabsUnderSameBoost()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "zen");
+        QTemporaryDir dir;
+        const QString boosted = mkdirs(dir, "p"), inner = mkdirs(dir, "p/x");
+        app.tabModel->activeTab()->setViewMode("grid");
+        app.boosts->setBoost(boosted, {{"viewMode", "detailed"}});
+        go(app, boosted);
+        QTRY_COMPARE(app.tabModel->activeTab()->viewMode(), QStringLiteral("detailed"));
+        app.tabModel->addTab();
+        auto *second = app.tabModel->activeTab();
+        second->setViewMode("grid");
+        go(app, inner);
+        QTRY_COMPARE(second->viewMode(), QStringLiteral("detailed"));
+    }
+
+    void testKeepCurrentViewRestoresEntryView()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "zen");
+        QTemporaryDir dir;
+        const QString boosted = mkdirs(dir, "k"), plain = mkdirs(dir, "m");
+        auto *tab = app.tabModel->activeTab();
+        tab->setViewMode("grid");
+        go(app, plain);
+        app.boosts->setBoost(boosted, {{"tint", "#ff0000"}});
+        go(app, boosted);
+        QTRY_VERIFY(app.window->property("zenBoostActive").toBool());
+        QTest::qWait(50);
+        tab->setViewMode("detailed");
+        QObject *ctl = app.window->findChild<QObject *>("zenBoostController");
+        QVERIFY(QMetaObject::invokeMethod(ctl, "saveCurrentLayout"));
+        QTRY_COMPARE(app.boosts->boostFor(boosted).value("viewMode").toString(), QStringLiteral("detailed"));
+        go(app, plain);
+        QTRY_COMPARE(tab->viewMode(), QStringLiteral("grid"));
+    }
+
+    void testZapModeIgnoresSelectAllAndEndsOnLeave()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "zen");
+        QTemporaryDir dir;
+        const QString path = touchFiles(dir, {"a.txt", "b.txt"});
+        go(app, path);
+        QTRY_COMPARE(fsModelOf(app)->rowCount(), 2);
+        QVERIFY(QMetaObject::invokeMethod(app.window, "startZapMode"));
+        QVERIFY(QMetaObject::invokeMethod(subViewOf(app), "selectAll"));
+        QTest::qWait(100);
+        QCOMPARE(fsModelOf(app)->rowCount(), 2);
+        QVERIFY(app.boosts->boostFor(path).value("zapPaths").toStringList().isEmpty());
+        QCOMPARE(app.window->property("zapMode").toBool(), true);
+        go(app, QFileInfo(path + "/..").canonicalFilePath());
+        QTRY_COMPARE(app.window->property("zapMode").toBool(), false);
+    }
+
+    void testZapRevealReachesSearchResults()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "zen");
+        QVERIFY(fsModelOf(app)->setProperty("zapRevealed", true));
+        QTRY_COMPARE(app.searchProxy->property("zapRevealed").toBool(), true);
+        QVERIFY(fsModelOf(app)->setProperty("zapRevealed", false));
+        QTRY_COMPARE(app.searchProxy->property("zapRevealed").toBool(), false);
+    }
+
     void testSettingsAboutShowsVersion()
     {
         QCoreApplication::setApplicationVersion(QStringLiteral("v9.9.9-test"));

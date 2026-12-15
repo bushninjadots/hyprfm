@@ -80,6 +80,32 @@ QString BoostStore::normalizedPath(const QString &path)
     return canonical.isEmpty() ? p : canonical;
 }
 
+// A picked file keeps its own name (a symlink stays the link, not its
+// target); only the folder it sits in is resolved, the way Boost keys are.
+QString BoostStore::normalizedZapPath(const QString &path)
+{
+    const QString p = normalizedPathNoResolve(path);
+    if (p.isEmpty() || isUri(p))
+        return p;
+    const QFileInfo info(p);
+    const QString parent = normalizedPath(info.path());
+    return parent.endsWith('/') ? parent + info.fileName() : parent + QLatin1Char('/') + info.fileName();
+}
+
+QString BoostStore::normalizedPathNoResolve(const QString &path)
+{
+    QString p = path.trimmed();
+    if (p.startsWith(QLatin1String("file://")))
+        p = QUrl(p).toLocalFile();
+    if (p.isEmpty() || isUri(p))
+        return p;
+    if (p == QLatin1String("~"))
+        p = QDir::homePath();
+    else if (p.startsWith(QLatin1String("~/")))
+        p = QDir::homePath() + p.mid(1);
+    return QDir::cleanPath(p);
+}
+
 QString BoostStore::parentOf(const QString &path)
 {
     if (isUri(path)) {
@@ -127,8 +153,11 @@ QVariantMap BoostStore::sanitized(const QVariantMap &boost)
             QStringList list;
             for (const QVariant &item : v.toList()) {
                 const QString s = item.toString().trimmed();
-                if (!s.isEmpty() && !list.contains(s))
-                    list.append(key == QLatin1String("zapPaths") ? normalizedPath(s) : s);
+                if (s.isEmpty())
+                    continue;
+                const QString value = key == QLatin1String("zapPaths") ? normalizedZapPath(s) : s;
+                if (!list.contains(value))
+                    list.append(value);
             }
             if (!list.isEmpty())
                 out.insert(key, list);
@@ -150,14 +179,23 @@ void BoostStore::load()
     QJsonParseError error;
     const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &error);
     f.close();
-    if (error.error != QJsonParseError::NoError || !doc.isObject()) {
+    const QJsonObject root = doc.object();
+    const bool usable = error.error == QJsonParseError::NoError && doc.isObject()
+        && root.value("version").toInt(1) == 1
+        && (!root.contains("boosts") || root.value("boosts").isObject());
+    if (!usable) {
+        // Keep what the user had; write nothing over it until it is set aside.
         const QString bad = m_filePath + QStringLiteral(".bad");
         QFile::remove(bad);
-        QFile::rename(m_filePath, bad);
-        qWarning() << "HyprFM: boosts.json does not parse; kept as" << bad;
+        if (!QFile::rename(m_filePath, bad)) {
+            m_readOnly = true;
+            qWarning() << "HyprFM: boosts.json is unusable and could not be set aside; Boosts are not saved this session";
+            return;
+        }
+        qWarning() << "HyprFM: boosts.json is unusable; kept as" << bad;
         return;
     }
-    const QJsonObject boosts = doc.object().value("boosts").toObject();
+    const QJsonObject boosts = root.value("boosts").toObject();
     for (auto it = boosts.begin(); it != boosts.end(); ++it) {
         if (!it.value().isObject())
             continue;
@@ -169,6 +207,8 @@ void BoostStore::load()
 
 void BoostStore::save() const
 {
+    if (m_readOnly)
+        return;
     QDir().mkpath(QFileInfo(m_filePath).absolutePath());
     QJsonObject boosts;
     for (auto it = m_boosts.cbegin(); it != m_boosts.cend(); ++it)

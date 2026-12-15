@@ -942,6 +942,35 @@ private slots:
         QCOMPARE(colorName(probe->property("mixed").value<QColor>()), colorName(mix(base, accent, 0.30)));
     }
 
+    // A Boost's tint or light/dark palette replaces the theme file's own
+    // extra roles (Matugen defines selection, focus ring, editor colours...),
+    // so they follow the Boost instead of staying on the old palette.
+    void testThemeQmlBoostOverridesThemeExtras()
+    {
+        QTemporaryDir dir;
+        QVERIFY(installThemeQmlModule(dir.path()));
+        QMap<QString, QColor> roles = probeBaseRoles();
+        roles.insert("selection", QColor("#264653"));
+        roles.insert("focus_ring", QColor("#4cc9f0"));
+        roles.insert("editor_bg", QColor("#1d3557"));
+        StubTheme stub(roles, {}, {}, QSet<QString>{"selection", "focus_ring", "editor_bg"});
+        QQmlEngine engine;
+        engine.addImportPath(dir.path());
+        QScopedPointer<QObject> probe(createThemeProbe(engine, stub, dir.path()));
+        QVERIFY(probe);
+        QCOMPARE(probe->property("cSelection").value<QColor>(), QColor("#264653"));
+        QObject *themeSingleton = engine.singletonInstance<QObject *>("HyprFM", "Theme");
+        QVERIFY(themeSingleton);
+        themeSingleton->setProperty("animationsEnabled", false);
+        themeSingleton->setProperty("boostTint", QColor("#ff0000"));
+        themeSingleton->setProperty("boostTintStrength", 1.0);
+        QTRY_VERIFY(probe->property("cSelection").value<QColor>() != QColor("#264653"));
+        QTRY_COMPARE(probe->property("cFocus").value<QColor>(), themeSingleton->property("accent").value<QColor>());
+        QVERIFY(probe->property("cEditor").value<QColor>() != QColor("#1d3557"));
+        themeSingleton->setProperty("boostTintStrength", 0.0);
+        QTRY_COMPARE(probe->property("cSelection").value<QColor>(), QColor("#264653"));
+    }
+
     void testThemeQmlHonoursOverrides()
     {
         QTemporaryDir dir;

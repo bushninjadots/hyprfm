@@ -69,6 +69,15 @@ private slots:
         QVERIFY2(contrast(dark, QColor("#101418")) >= 3.0, qPrintable(dark.name()));
     }
 
+    void testTintedAccentKeepsContrastOnMidGrey()
+    {
+        // Pushing towards white from a mid-light grey can never reach 3:1;
+        // the clamp has to pick whichever end gives more contrast.
+        const QString base = "#b0b0b0";
+        const QColor c(call("tintedAccent", {"#c0c0c0", "#c8c8c8", 1, base}).toString());
+        QVERIFY2(contrast(c, QColor(base)) >= 3.0, qPrintable(c.name()));
+    }
+
     void testTintedAccentAcceptsArgbStrings()
     {
         QCOMPARE(call("tintedAccent", {"#ff7cc4ff", "#ffff8800", 1, "#ff101418"}).toString(), QStringLiteral("#ff8800"));

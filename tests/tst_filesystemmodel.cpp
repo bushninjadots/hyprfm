@@ -63,6 +63,25 @@ private slots:
         QCOMPARE(model.rowCount(), 2);
         QCOMPARE(model.zappedCount(), 0);
     }
+    // Picked zaps are stored under the folder's real path; a folder opened
+    // through a symlink must still hide them.
+    void testZapPathsMatchThroughSymlinkedFolder()
+    {
+        TestDir dir;
+        dir.createFile("one.txt");
+        dir.createFile("two.txt");
+        QTemporaryDir links;
+        const QString alias = links.path() + "/alias";
+        QVERIFY(QFile::link(dir.path(), alias));
+        const QString real = QFileInfo(dir.path()).canonicalFilePath();
+        FileSystemModel model;
+        model.setSynchronousReload(true);
+        model.setRootPath(alias);
+        model.setZapPaths({real + "/one.txt"});
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(model.zappedCount(), 1);
+    }
+
     // Knowledge rows are fetched only after a view reads a knowledge role.
     void testKnowledgeCacheIsAsyncDemandDrivenAndRejectsStaleBatches()
     {

@@ -151,6 +151,10 @@ QtObject {
     function _optionalRole(name, fallback) {
         if (themeRevision < 0)
             return fallback
+        // A Boost (tint or light/dark) recolours the base roles; the theme
+        // file's own extras belong to the old palette, so derive them instead.
+        if (boostPalette || boostTintStrength > 0)
+            return fallback
         return theme.hasColor(name) ? theme.color(name) : fallback
     }
 
