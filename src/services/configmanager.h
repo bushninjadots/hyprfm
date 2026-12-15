@@ -45,6 +45,10 @@ class ConfigManager : public QObject
     Q_PROPERTY(QStringList zenEssentials READ zenEssentials NOTIFY configChanged)
     Q_PROPERTY(bool zenCompactOnStart READ zenCompactOnStart NOTIFY configChanged)
     Q_PROPERTY(bool zenShowStatusBar READ zenShowStatusBar NOTIFY configChanged)
+    // Zen borders: empty colour = derived from the theme (Matugen follows the
+    // wallpaper); width 0..4 px.
+    Q_PROPERTY(QString zenBorderColor READ zenBorderColor NOTIFY configChanged)
+    Q_PROPERTY(int zenBorderWidth READ zenBorderWidth NOTIFY configChanged)
     Q_PROPERTY(int sidebarWidth READ sidebarWidth NOTIFY configChanged)
     Q_PROPERTY(bool sidebarVisible READ sidebarVisible NOTIFY configChanged)
     Q_PROPERTY(QString sidebarHeader READ sidebarHeader NOTIFY configChanged)
@@ -139,6 +143,8 @@ public:
     QStringList zenEssentials() const { return m_zenEssentials; }
     bool zenCompactOnStart() const { return m_zenCompactOnStart; }
     bool zenShowStatusBar() const { return m_zenShowStatusBar; }
+    QString zenBorderColor() const { return m_zenBorderColor; }
+    int zenBorderWidth() const { return m_zenBorderWidth; }
     int sidebarWidth() const;
     bool sidebarVisible() const;
     QString sidebarHeader() const;
@@ -282,6 +288,8 @@ private:
     QStringList m_zenEssentials;
     bool m_zenCompactOnStart = false;
     bool m_zenShowStatusBar = true;
+    QString m_zenBorderColor;
+    int m_zenBorderWidth = 1;
     int m_sidebarWidth;
     bool m_sidebarVisible;
     QString m_sidebarHeader;  // "name" | "logo" | "button" | "none"

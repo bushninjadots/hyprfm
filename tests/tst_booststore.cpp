@@ -112,8 +112,12 @@ private slots:
         BoostStore store(storePath());
         const QString a = folder("a");
         store.setBoost(a, {{"tint", "#111111"}, {"tintStrength", 0.4}, {"fontFamily", "Inter"}, {"thisFolderOnly", true}});
+        store.setBoost(a, {{"tint", "#111111"}, {"tintStrength", 0.4}, {"borderColor", "#AA0000"},
+                           {"fontFamily", "Inter"}, {"thisFolderOnly", true}});
+        QCOMPARE(store.boostFor(a).value("borderColor").toString(), QStringLiteral("#aa0000"));
         store.resetSection(a, "colours");
         QVERIFY(!store.boostFor(a).contains("tint"));
+        QVERIFY(!store.boostFor(a).contains("borderColor"));
         QCOMPARE(store.boostFor(a).value("fontFamily").toString(), QStringLiteral("Inter"));
         store.resetSection(a, "text");
         QVERIFY(!store.hasBoost(a));   // only thisFolderOnly left → removed

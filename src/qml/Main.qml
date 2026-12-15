@@ -4675,8 +4675,8 @@ ApplicationWindow {
                     anchors.fill: parent
                     radius: Theme.radiusLarge
                     color: Theme.containerColor(Theme.base, 0.65)
-                    border.width: 1
-                    border.color: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.07)
+                    border.width: Theme.zenBorderWidth
+                    border.color: Theme.zenBorder
                 }
 
                 Rectangle {

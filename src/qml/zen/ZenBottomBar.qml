@@ -51,8 +51,8 @@ RowLayout {
         background: Rectangle {
             radius: Theme.radiusMedium
             color: Theme.containerColor(Theme.mantle, 0.98)
-            border.width: 1
-            border.color: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.12)
+            border.width: Math.max(1, Theme.zenBorderWidth)
+            border.color: Theme.zenBorder
         }
 
         component Entry: Rectangle {

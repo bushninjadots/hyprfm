@@ -106,8 +106,8 @@ Item {
             color: current ? Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.13)
                  : rowHover.hovered ? Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.065)
                  : "transparent"
-            border.width: current ? 1 : 0
-            border.color: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.06)
+            border.width: current ? Theme.zenBorderWidth : 0
+            border.color: Theme.zenBorder
             opacity: reorder.active ? 0.6 : 1.0
             Accessible.role: Accessible.PageTab
             Accessible.name: row.title || "New Tab"

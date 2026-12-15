@@ -389,6 +389,25 @@ private slots:
         QCOMPARE(mgr.layout(), QString("zen"));
     }
 
+    void testZenBorderSettings()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.path() + "/config.toml";
+        ConfigManager mgr(path);
+        QCOMPARE(mgr.zenBorderColor(), QString());   // empty = from the theme (Matugen)
+        QCOMPARE(mgr.zenBorderWidth(), 1);
+        mgr.saveSettings({{"zenBorderColor", "#AA3366"}, {"zenBorderWidth", 2}});
+        ConfigManager again(path);
+        QCOMPARE(again.zenBorderColor(), QString("#aa3366"));
+        QCOMPARE(again.zenBorderWidth(), 2);
+        mgr.saveSettings({{"zenBorderColor", "nope"}, {"zenBorderWidth", 99}});
+        QCOMPARE(mgr.zenBorderColor(), QString("#aa3366"));
+        QCOMPARE(mgr.zenBorderWidth(), 4);
+        mgr.saveSettings({{"zenBorderColor", ""}, {"zenBorderWidth", 0}});
+        QCOMPARE(mgr.zenBorderColor(), QString());
+        QCOMPARE(mgr.zenBorderWidth(), 0);
+    }
+
     void testZenEssentialsDefaultAndSave()
     {
         QTemporaryDir dir;

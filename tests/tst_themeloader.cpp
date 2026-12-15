@@ -327,6 +327,10 @@ bool installThemeQmlModule(const QString &importRoot)
     const QString themeQml = QStringLiteral(QML_SOURCE_DIR "/theme/Theme.qml");
     if (!QFile::copy(themeQml, importRoot + QStringLiteral("/HyprFM/Theme.qml")))
         return false;
+    // Theme.qml imports "../zen/ZenLogic.mjs" (Boost tint, borders).
+    if (!QDir().mkpath(importRoot + QStringLiteral("/zen"))
+        || !QFile::copy(QStringLiteral(QML_SOURCE_DIR "/zen/ZenLogic.mjs"), importRoot + QStringLiteral("/zen/ZenLogic.mjs")))
+        return false;
     return writeFile(importRoot + QStringLiteral("/HyprFM/qmldir"),
                      "module HyprFM\nsingleton Theme 1.0 Theme.qml\n");
 }
@@ -410,6 +414,19 @@ private slots:
         QCOMPARE(loader.color("accent"), QColor("#89b4fa"));
         QCOMPARE(loader.color("text"), QColor("#cdd6f4"));
         QCOMPARE(loader.color("error"), QColor("#f38ba8"));
+    }
+
+    void testPaletteForKnownAndUnknownTheme()
+    {
+        ThemeLoader loader;
+        loader.loadTheme("catppuccin-mocha", QStringList{QString(THEMES_DIR)});
+        const QVariantMap latte = loader.paletteFor("catppuccin-latte");
+        QCOMPARE(latte.value("base").value<QColor>(), QColor("#eff1f5"));
+        QCOMPARE(latte.value("accent").value<QColor>(), QColor("#1e66f5"));
+        QCOMPARE(latte.size(), 12);
+        // The active theme is untouched.
+        QCOMPARE(loader.color("base"), QColor("#1e1e2e"));
+        QVERIFY(loader.paletteFor("no-such-theme").isEmpty());
     }
 
     void testLoadBuiltinLightTheme()

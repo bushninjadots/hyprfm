@@ -54,8 +54,8 @@ Item {
         anchors.fill: parent
         radius: Theme.radiusMedium
         color: "transparent"
-        border.width: 1
-        border.color: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.15)
+        border.width: Math.max(1, Theme.zenBorderWidth)
+        border.color: Qt.rgba(Theme.zenBorder.r, Theme.zenBorder.g, Theme.zenBorder.b, 0.6)
         Text {
             anchors.centerIn: parent
             width: parent.width - 16
@@ -95,9 +95,11 @@ Item {
                 color: current ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.20)
                      : tileHover.hovered ? Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.12)
                      : Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.065)
-                border.width: 1
-                border.color: current ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.55)
-                            : Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.04)
+                border.width: Theme.zenBorderWidth
+                // The open folder's tile wears the full border colour; the
+                // others a softer one, so the grid stays calm.
+                border.color: current ? Theme.zenBorder
+                            : Qt.rgba(Theme.zenBorder.r, Theme.zenBorder.g, Theme.zenBorder.b, 0.45)
                 opacity: reorder.active ? 0.6 : 1.0
                 Accessible.role: Accessible.Button
                 Accessible.name: modelData.name

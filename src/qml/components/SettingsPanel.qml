@@ -106,6 +106,8 @@ Window {
     property string draftLayout: config.layout
     property bool draftZenCompactOnStart: config.zenCompactOnStart
     property bool draftZenShowStatusBar: config.zenShowStatusBar
+    property string draftZenBorderColor: config.zenBorderColor
+    property int draftZenBorderWidth: config.zenBorderWidth
     property string draftSplitOrientation: config.splitOrientation
     property int draftSidebarWidth: currentSidebarWidth
     property int draftSidebarAutoHideWidth: config.sidebarAutoHideWidth
@@ -414,6 +416,8 @@ Window {
         draftLayout = "classic"
         draftZenCompactOnStart = false
         draftZenShowStatusBar = true
+        draftZenBorderColor = ""
+        draftZenBorderWidth = 1
         draftSplitOrientation = "vertical"
         draftSidebarWidth = defaultSidebarWidth
         draftSidebarAutoHideWidth = defaultSidebarAutoHideWidth
@@ -481,6 +485,8 @@ Window {
             draftLayout = config.layout
             draftZenCompactOnStart = config.zenCompactOnStart
             draftZenShowStatusBar = config.zenShowStatusBar
+            draftZenBorderColor = config.zenBorderColor
+            draftZenBorderWidth = config.zenBorderWidth
             draftSplitOrientation = config.splitOrientation
             draftSidebarWidth = currentSidebarWidth
             draftSidebarAutoHideWidth = config.sidebarAutoHideWidth
@@ -574,6 +580,8 @@ Window {
             layout: draftLayout,
             zenCompactOnStart: draftZenCompactOnStart,
             zenShowStatusBar: draftZenShowStatusBar,
+            zenBorderColor: draftZenBorderColor,
+            zenBorderWidth: draftZenBorderWidth,
             splitOrientation: draftSplitOrientation,
             sidebarWidth: draftSidebarWidth,
             sidebarAutoHideWidth: draftSidebarAutoHideWidth,
@@ -1100,6 +1108,77 @@ Window {
                 checked: root.draftZenShowStatusBar
                 onToggled: (value) => {
                     root.draftZenShowStatusBar = value
+                    root.applySettingsNow()
+                }
+            }
+
+            // Borders around the card, panels and tiles. "From theme" follows
+            // the colour theme, so with Matugen it changes with the wallpaper.
+            Q.Dropdown {
+                objectName: "zenBorderSource"
+                Layout.fillWidth: true
+                label: "Zen: border colour"
+                enabled: root.draftLayout === "zen"
+                model: ["From theme (follows the wallpaper)", "My own colour"]
+                currentIndex: root.draftZenBorderColor === "" ? 0 : 1
+                onSelected: (index, _) => {
+                    root.draftZenBorderColor = index === 0 ? "" : (root.draftZenBorderColor || Theme.zenBorder.toString())
+                    root.applySettingsNow()
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                visible: root.draftZenBorderColor !== ""
+                spacing: 8
+
+                Repeater {
+                    model: Theme.labelPalette
+                    delegate: Rectangle {
+                        required property var modelData
+                        width: 22; height: 22; radius: 11
+                        color: modelData
+                        border.width: Qt.colorEqual(color, root.draftZenBorderColor) ? 2 : 1
+                        border.color: Qt.colorEqual(color, root.draftZenBorderColor) ? Theme.text : Theme.overlay
+                        Accessible.role: Accessible.Button
+                        Accessible.name: "Border colour " + String(modelData)
+                        TapHandler {
+                            onTapped: {
+                                root.draftZenBorderColor = String(parent.modelData)
+                                root.applySettingsNow()
+                            }
+                        }
+                    }
+                }
+
+                Q.TextField {
+                    id: borderHex
+                    objectName: "zenBorderColorField"
+                    Layout.fillWidth: true
+                    placeholder: "#rrggbb"
+                    text: root.draftZenBorderColor
+                    onSubmitted: (value) => {
+                        const hex = value.trim()
+                        if (/^#?[0-9a-fA-F]{6}$/.test(hex)) {
+                            root.draftZenBorderColor = hex.startsWith("#") ? hex : "#" + hex
+                            root.applySettingsNow()
+                        }
+                    }
+                }
+            }
+
+            Q.Slider {
+                objectName: "zenBorderWidthSlider"
+                Layout.fillWidth: true
+                label: "Zen: border width"
+                enabled: root.draftLayout === "zen"
+                from: 0
+                to: 4
+                stepSize: 1
+                showValue: true
+                value: root.draftZenBorderWidth
+                onMoved: (v) => {
+                    root.draftZenBorderWidth = Math.round(v)
                     root.applySettingsNow()
                 }
             }

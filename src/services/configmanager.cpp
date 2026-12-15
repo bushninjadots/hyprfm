@@ -11,6 +11,7 @@
 #include <QKeySequence>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QColor>
 #include <sstream>
 #include <climits>
 
@@ -488,6 +489,8 @@ void ConfigManager::setDefaults()
     m_zenEssentials = defaultZenEssentials();
     m_zenCompactOnStart = false;
     m_zenShowStatusBar = true;
+    m_zenBorderColor.clear();
+    m_zenBorderWidth = 1;
     m_sidebarWidth = 200;
     m_dependencyStartupCheck = true;
     m_sidebarVisible = true;
@@ -652,6 +655,13 @@ void ConfigManager::loadConfig()
             m_zenCompactOnStart = *v;
         if (auto v = config["zen"]["show_status_bar"].value<bool>())
             m_zenShowStatusBar = *v;
+        if (auto v = config["zen"]["border_color"].value<std::string>()) {
+            const QString colour = QString::fromStdString(*v).trimmed();
+            if (colour.isEmpty() || QColor::isValidColorName(colour))
+                m_zenBorderColor = colour.isEmpty() ? QString() : QColor(colour).name();
+        }
+        if (auto v = config["zen"]["border_width"].value<int64_t>())
+            m_zenBorderWidth = static_cast<int>(std::clamp<int64_t>(*v, 0, 4));
         if (auto v = config["sidebar"]["width"].value<int64_t>())
             m_sidebarWidth = static_cast<int>(*v);
         if (auto v = config["sidebar"]["visible"].value<bool>())
@@ -1009,6 +1019,11 @@ essentials = ["~", "~/Downloads", "~/Documents", "~/Pictures"]
 compact_on_start = false
 # Show the status bar under the content card.
 show_status_bar = true
+# Border around the card, panels and tiles. Empty = from the colour theme
+# (follows Matugen and the wallpaper), or a colour like "#89b4fa".
+border_color = ""
+# Border width in pixels, 0 (none) to 4.
+border_width = 1
 
 [appearance]
 # Corner radii in pixels.
@@ -1715,7 +1730,8 @@ void ConfigManager::saveSettings(const QVariantMap &settings)
     if (!general.empty())
         config.insert_or_assign("general", std::move(general));
 
-    if (settings.contains("zenCompactOnStart") || settings.contains("zenShowStatusBar")) {
+    if (settings.contains("zenCompactOnStart") || settings.contains("zenShowStatusBar")
+        || settings.contains("zenBorderColor") || settings.contains("zenBorderWidth")) {
         toml::table zen;
         if (auto existingZen = config["zen"].as_table())
             zen = *existingZen;
@@ -1726,6 +1742,17 @@ void ConfigManager::saveSettings(const QVariantMap &settings)
         if (settings.contains("zenShowStatusBar")) {
             m_zenShowStatusBar = settings.value("zenShowStatusBar").toBool();
             zen.insert_or_assign("show_status_bar", m_zenShowStatusBar);
+        }
+        if (settings.contains("zenBorderColor")) {
+            const QString colour = settings.value("zenBorderColor").toString().trimmed();
+            if (colour.isEmpty() || QColor::isValidColorName(colour)) {
+                m_zenBorderColor = colour.isEmpty() ? QString() : QColor(colour).name();
+                zen.insert_or_assign("border_color", m_zenBorderColor.toStdString());
+            }
+        }
+        if (settings.contains("zenBorderWidth")) {
+            m_zenBorderWidth = qBound(0, settings.value("zenBorderWidth").toInt(), 4);
+            zen.insert_or_assign("border_width", m_zenBorderWidth);
         }
         config.insert_or_assign("zen", std::move(zen));
     }

@@ -1,6 +1,8 @@
 // Pure decisions behind the Zen layout (src/qml/zen/ZenLogic.mjs), loaded
 // as the ES module QML imports and called through QJSEngine.
 #include <QTest>
+#include <QColor>
+#include <cmath>
 #include <QJSEngine>
 #include <QJSValue>
 #include <QJsonArray>
@@ -29,6 +31,69 @@ private slots:
     {
         logic = engine.importModule(QStringLiteral(QML_SOURCE_DIR "/zen/ZenLogic.mjs"));
         QVERIFY2(!logic.isError(), qPrintable(logic.toString()));
+    }
+
+    static double luminance(const QColor &c)
+    {
+        auto ch = [](double v) { return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+        return 0.2126 * ch(c.redF()) + 0.7152 * ch(c.greenF()) + 0.0722 * ch(c.blueF());
+    }
+    static double contrast(const QColor &a, const QColor &b)
+    {
+        const double la = luminance(a), lb = luminance(b);
+        return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
+    }
+
+    void testTintedAccentStrengthZero()
+    {
+        QCOMPARE(call("tintedAccent", {"#7cc4ff", "#ff8800", 0, "#101418"}).toString(), QStringLiteral("#7cc4ff"));
+    }
+
+    void testTintedAccentFullStrength()
+    {
+        QCOMPARE(call("tintedAccent", {"#7cc4ff", "#ff8800", 1, "#101418"}).toString(), QStringLiteral("#ff8800"));
+    }
+
+    void testTintedAccentHalfway()
+    {
+        const QColor c(call("tintedAccent", {"#000000", "#ffffff", 0.5, "#000000"}).toString());
+        QVERIFY(c.red() > 100 && c.red() < 160);
+    }
+
+    void testTintedAccentKeepsContrastOnLight()
+    {
+        const QString base = "#eff1f5";
+        const QColor c(call("tintedAccent", {"#1e66f5", "#f0f0f0", 1, base}).toString());
+        QVERIFY2(contrast(c, QColor(base)) >= 3.0, qPrintable(c.name()));
+        const QColor dark(call("tintedAccent", {"#7cc4ff", "#15181c", 1, "#101418"}).toString());
+        QVERIFY2(contrast(dark, QColor("#101418")) >= 3.0, qPrintable(dark.name()));
+    }
+
+    void testTintedAccentAcceptsArgbStrings()
+    {
+        QCOMPARE(call("tintedAccent", {"#ff7cc4ff", "#ffff8800", 1, "#ff101418"}).toString(), QStringLiteral("#ff8800"));
+    }
+
+    void testBorderColorChoice()
+    {
+        QJSValue in = engine.newObject();
+        in.setProperty("accent", "#7cc4ff");
+        in.setProperty("overlay", "#2a3340");
+        in.setProperty("custom", "");
+        in.setProperty("boost", "");
+        const QColor autoColor(call("borderColor", {in}).toString());
+        QVERIFY(autoColor.isValid());
+        // Theme-derived: between the overlay and the accent on every channel.
+        QVERIFY(autoColor.red() >= 0x2a && autoColor.red() <= 0x7c);
+        QVERIFY(autoColor.blue() >= 0x40 && autoColor.blue() <= 0xff);
+        QVERIFY(autoColor != QColor("#2a3340") && autoColor != QColor("#7cc4ff"));
+        in.setProperty("custom", "#ff0000");
+        QCOMPARE(call("borderColor", {in}).toString(), QStringLiteral("#ff0000"));
+        in.setProperty("boost", "#00ff00");
+        QCOMPARE(call("borderColor", {in}).toString(), QStringLiteral("#00ff00"));
+        in.setProperty("boost", "");
+        in.setProperty("custom", "not a colour");
+        QCOMPARE(QColor(call("borderColor", {in}).toString()), autoColor);
     }
 
     void testAddressInputKind_data()

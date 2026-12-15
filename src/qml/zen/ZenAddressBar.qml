@@ -94,11 +94,12 @@ Item {
 
     Rectangle {
         id: field
+        objectName: "zenAddressField"
         anchors.fill: parent
         radius: Theme.radiusLarge
         color: root.editing ? Theme.surface : Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, fieldHover.hovered ? 0.10 : 0.065)
-        border.width: root.editing ? 1 : 0
-        border.color: Theme.accent
+        border.width: root.editing ? Math.max(1, Theme.zenBorderWidth) : Theme.zenBorderWidth
+        border.color: root.editing ? Theme.accent : Theme.zenBorder
 
         HoverHandler { id: fieldHover }
         TapHandler {
@@ -231,8 +232,8 @@ Item {
         z: 20
         radius: Theme.radiusMedium
         color: Theme.containerColor(Theme.mantle, 0.98)
-        border.width: 1
-        border.color: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.12)
+        border.width: Math.max(1, Theme.zenBorderWidth)
+        border.color: Theme.zenBorder
         clip: true
 
         HoverHandler { id: suggestionsHover }

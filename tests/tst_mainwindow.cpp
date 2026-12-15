@@ -1108,6 +1108,61 @@ private slots:
         QVERIFY(!sceneRect(home).intersects(sceneRect(app.item("zenEssential_Downloads"))));
     }
 
+    // Borders around the card, address bar, Essentials tiles and the open tab:
+    // theme-derived by default, the Settings colour and width when set.
+    void testZenBordersFollowSettings()
+    {
+        App app;
+        QVERIFY(app.load());
+        setLayout(app, "zen");
+        QQuickItem *card = nullptr;
+        QTRY_VERIFY((card = app.item("zenCard")) && shown(card));
+        auto pen = [](QQuickItem *item) { return item->property("border").value<QObject *>(); };
+        QVERIFY(pen(card)->property("width").toReal() >= 1.0);
+        const QColor themed = pen(card)->property("color").value<QColor>();
+
+        const QVariantMap custom{{"zenBorderColor", "#ff0000"}, {"zenBorderWidth", 2}};
+        QVERIFY(QMetaObject::invokeMethod(configOf(app), "saveSettings", Q_ARG(QVariantMap, custom)));
+        QTRY_COMPARE(pen(card)->property("color").value<QColor>(), QColor("#ff0000"));
+        QCOMPARE(pen(card)->property("width").toReal(), 2.0);
+        for (const char *name : {"zenAddressField", "zenEssential_Home", "zenTab_0"}) {
+            QQuickItem *it = app.item(name);
+            QVERIFY2(it, name);
+            QCOMPARE(pen(it)->property("color").value<QColor>().rgb(), QColor("#ff0000").rgb());
+            QVERIFY2(pen(it)->property("width").toReal() >= 1.0, name);
+        }
+
+        const QVariantMap themedAgain{{"zenBorderColor", ""}, {"zenBorderWidth", 1}};
+        QVERIFY(QMetaObject::invokeMethod(configOf(app), "saveSettings", Q_ARG(QVariantMap, themedAgain)));
+        QTRY_COMPARE(pen(card)->property("color").value<QColor>(), themed);
+    }
+
+    void testSettingsZenBorderRoundTrips()
+    {
+        App app;
+        QVERIFY(app.load());
+        QVERIFY(QMetaObject::invokeMethod(app.window, "openSettingsPanel"));
+        QObject *panel = app.window->findChild<QObject *>(QStringLiteral("settingsPanel"));
+        QVERIFY(panel);
+        QCOMPARE(panel->property("draftZenBorderColor").toString(), QString());
+        QCOMPARE(panel->property("draftZenBorderWidth").toInt(), 1);
+        QVERIFY(QMetaObject::invokeMethod(panel, "showSection", Q_ARG(QVariant, 1)));
+        auto *panelWindow = qobject_cast<QQuickWindow *>(panel);
+        for (const char *name : {"zenBorderSource", "zenBorderWidthSlider"})
+            QTRY_VERIFY2(panelWindow->findChild<QObject *>(QString::fromLatin1(name)), name);
+
+        panel->setProperty("draftZenBorderColor", QStringLiteral("#123456"));
+        panel->setProperty("draftZenBorderWidth", 3);
+        QVERIFY(QMetaObject::invokeMethod(panel, "applySettingsNow"));
+        QTRY_COMPARE(configOf(app)->property("zenBorderColor").toString(), QStringLiteral("#123456"));
+        QCOMPARE(configOf(app)->property("zenBorderWidth").toInt(), 3);
+        QTRY_VERIFY(panelWindow->findChild<QObject *>(QStringLiteral("zenBorderColorField")));
+
+        QVERIFY(QMetaObject::invokeMethod(panel, "resetToDefaults"));
+        QCOMPARE(panel->property("draftZenBorderColor").toString(), QString());
+        QCOMPARE(panel->property("draftZenBorderWidth").toInt(), 1);
+    }
+
     void testSettingsAboutShowsVersion()
     {
         QCoreApplication::setApplicationVersion(QStringLiteral("v9.9.9-test"));

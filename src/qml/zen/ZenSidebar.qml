@@ -39,8 +39,8 @@ Item {
         anchors.fill: parent
         radius: Theme.radiusLarge
         color: Theme.mantle
-        border.width: 1
-        border.color: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.08)
+        border.width: Theme.zenBorderWidth
+        border.color: Theme.zenBorder
     }
 
     // Empty sidebar space moves the window, as the classic toolbar does.

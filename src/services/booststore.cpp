@@ -5,12 +5,15 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QUrl>
 
 namespace {
 
-const QStringList kStringKeys = {"tint", "fontFamily", "viewMode", "sortBy", "scheme"};
+const QStringList kStringKeys = {"tint", "borderColor", "fontFamily", "viewMode", "sortBy", "scheme"};
+// Colour keys hold "#rrggbb" (or "#aarrggbb"), stored lower-case.
+const QStringList kColourKeys = {"tint", "borderColor"};
 const QStringList kNumberKeys = {"tintStrength", "textScale", "gridColumns"};
 const QStringList kBoolKeys = {"thisFolderOnly", "sortAscending", "focus"};
 const QStringList kListKeys = {"zapPatterns", "zapPaths"};
@@ -18,7 +21,7 @@ const QStringList kListKeys = {"zapPatterns", "zapPaths"};
 QStringList sectionKeys(const QString &section)
 {
     if (section == QLatin1String("colours"))
-        return {"tint", "tintStrength"};
+        return {"tint", "tintStrength", "borderColor"};
     if (section == QLatin1String("text"))
         return {"fontFamily", "textScale"};
     if (section == QLatin1String("layout"))
@@ -102,8 +105,16 @@ QVariantMap BoostStore::sanitized(const QVariantMap &boost)
         const QString &key = it.key();
         const QVariant &v = it.value();
         if (kStringKeys.contains(key)) {
-            if (v.typeId() == QMetaType::QString && !v.toString().isEmpty())
+            if (v.typeId() != QMetaType::QString || v.toString().isEmpty())
+                continue;
+            if (kColourKeys.contains(key)) {
+                static const QRegularExpression hex(QStringLiteral("^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"));
+                const QString colour = v.toString().trimmed();
+                if (hex.match(colour).hasMatch())
+                    out.insert(key, colour.toLower());
+            } else {
                 out.insert(key, v.toString());
+            }
         } else if (kNumberKeys.contains(key)) {
             bool ok = false;
             const double d = v.typeId() == QMetaType::QString ? 0 : v.toDouble(&ok);

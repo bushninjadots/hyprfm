@@ -1,21 +1,46 @@
 pragma Singleton
 import QtQuick
+import "../zen/ZenLogic.mjs" as ZenLogic
 
 QtObject {
     id: root
 
-    property color base: theme.base
-    property color mantle: theme.mantle
-    property color crust: theme.crust
-    property color surface: theme.surface
-    property color overlay: theme.overlay
-    property color text: theme.text
-    property color subtext: theme.subtext
-    property color muted: theme.muted
-    property color accent: theme.accent
-    property color success: theme.success
-    property color warning: theme.warning
-    property color error: theme.error
+    // Zen Boosts (set by ZenBoostController; null / 0 / "" = no Boost). Order:
+    // active theme -> Boost light/dark palette -> Boost tint on the accent.
+    property var boostPalette: null
+    property color boostTint: "transparent"
+    property real boostTintStrength: 0
+    property string boostBorder: ""
+    function _boosted(name, fallback) {
+        return boostPalette && boostPalette[name] !== undefined ? boostPalette[name] : fallback
+    }
+
+    property color base: _boosted("base", theme.base)
+    property color mantle: _boosted("mantle", theme.mantle)
+    property color crust: _boosted("crust", theme.crust)
+    property color surface: _boosted("surface", theme.surface)
+    property color overlay: _boosted("overlay", theme.overlay)
+    property color text: _boosted("text", theme.text)
+    property color subtext: _boosted("subtext", theme.subtext)
+    property color muted: _boosted("muted", theme.muted)
+    readonly property color _paletteAccent: _boosted("accent", theme.accent)
+    property color accent: boostTintStrength > 0
+        ? ZenLogic.tintedAccent(String(_paletteAccent), String(boostTint), boostTintStrength, String(base))
+        : _paletteAccent
+    property color success: _boosted("success", theme.success)
+    property color warning: _boosted("warning", theme.warning)
+    property color error: _boosted("error", theme.error)
+
+    // Zen borders around the card, panels and tiles: a Boost's colour, else
+    // Settings' colour, else derived from the theme so it follows Matugen.
+    readonly property color zenBorder: ZenLogic.borderColor({
+        boost: boostBorder,
+        custom: (typeof config !== "undefined" && config && config.zenBorderColor) ? config.zenBorderColor : "",
+        accent: String(accent),
+        overlay: String(overlay)
+    })
+    readonly property int zenBorderWidth: (typeof config !== "undefined" && config
+                                           && config.zenBorderWidth !== undefined) ? config.zenBorderWidth : 1
     property var terminalPalette: theme.terminalPalette
 
     // Knowledge-layer roles. Any of these can be overridden under [colors] in a

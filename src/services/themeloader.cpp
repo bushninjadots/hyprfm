@@ -188,6 +188,8 @@ void ThemeLoader::applyPywalFile(const QString &filePath)
 
 void ThemeLoader::loadTheme(const QString &nameOrPath, const QStringList &themesDirs)
 {
+    m_themesDirs = themesDirs;
+    m_paletteCache.clear();
     QString filePath;
     if (nameOrPath == QStringLiteral("pywal")) {
         filePath = pywalColorsPath();
@@ -213,6 +215,30 @@ void ThemeLoader::loadTheme(const QString &nameOrPath, const QStringList &themes
     }
     watchThemeFile(QFileInfo(filePath).absoluteFilePath());
     applyThemeFile(filePath);
+}
+
+QVariantMap ThemeLoader::paletteFor(const QString &nameOrPath) const
+{
+    if (nameOrPath.isEmpty())
+        return {};
+    const auto cached = m_paletteCache.constFind(nameOrPath);
+    if (cached != m_paletteCache.cend())
+        return *cached;
+    bool found = QFile::exists(nameOrPath) || nameOrPath == QStringLiteral("pywal");
+    for (const QString &dir : m_themesDirs) {
+        if (!found && !dir.isEmpty() && QFile::exists(QDir(dir).filePath(nameOrPath + ".toml")))
+            found = true;
+    }
+    QVariantMap palette;
+    if (found) {
+        ThemeLoader other;
+        other.loadTheme(nameOrPath, m_themesDirs);
+        for (const char *role : {"base", "mantle", "crust", "surface", "overlay", "text", "subtext",
+                                 "muted", "accent", "success", "warning", "error"})
+            palette.insert(QString::fromLatin1(role), other.color(QString::fromLatin1(role)));
+    }
+    m_paletteCache.insert(nameOrPath, palette);
+    return palette;
 }
 
 QColor ThemeLoader::color(const QString &name) const

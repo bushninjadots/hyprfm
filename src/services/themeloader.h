@@ -1,4 +1,6 @@
 #pragma once
+#include <QHash>
+#include <QVariantMap>
 #include <QObject>
 #include <QColor>
 #include <QMap>
@@ -42,6 +44,10 @@ public:
     // True only when the active theme file declared the key with a valid colour.
     // A key that only exists in the built-in defaults is not "declared".
     Q_INVOKABLE bool hasColor(const QString &name) const;
+    // The 12 base roles of another theme (by name or path, looked up in the
+    // dirs the active theme came from), for a Zen Boost's light/dark choice.
+    // Empty when it can't be found. Cached; the active theme is untouched.
+    Q_INVOKABLE QVariantMap paletteFor(const QString &nameOrPath) const;
     // The "pywal" theme name reads the palette wal writes on every run.
     static QString pywalColorsPath()
     {
@@ -79,6 +85,8 @@ private:
     int m_revision = 0;
     QFileSystemWatcher m_watcher;
     QString m_watchedPath;
+    QStringList m_themesDirs;
+    mutable QHash<QString, QVariantMap> m_paletteCache;
     QDateTime m_watchedModified;
     static QMap<QString, QColor> s_defaults;
 };
