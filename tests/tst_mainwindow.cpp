@@ -215,6 +215,21 @@ class TestMainWindow : public QObject
         }
     };
 
+    // ── Zen layout ──────────────────────────────────────────────────────
+    static QObject *configOf(App &app)
+    {
+        return app.engine.rootContext()->contextProperty("config").value<QObject *>();
+    }
+    static void setLayout(App &app, const QString &layout)
+    {
+        const QVariantMap settings{{"layout", layout}};
+        QVERIFY(QMetaObject::invokeMethod(configOf(app), "saveSettings", Q_ARG(QVariantMap, settings)));
+    }
+    static bool shown(QQuickItem *item)
+    {
+        return item && item->isVisible() && item->width() > 0 && item->height() > 0;
+    }
+
 private slots:
     void testFilePickerSaveAndOverwrite()
     {
@@ -566,6 +581,96 @@ private slots:
     // error anywhere, which is exactly how the light/dark theme pickers
     // shipped blank.
     // #60: Settings has an About page with the running version.
+    void testZenLayoutSwitchesChromeInPlace()
+    {
+        App app;
+        QVERIFY(app.load());
+        QVERIFY(!shown(app.item("zenSidebar")));
+        QVERIFY(!shown(app.item("zenCard")));
+        QVERIFY(shown(app.item("sidebarPanel")));
+        QVERIFY(shown(app.item("tabStrip")) || app.tabModel->rowCount() < 2);
+
+        setLayout(app, "zen");
+        QTRY_VERIFY(shown(app.item("zenSidebar")));
+        QVERIFY(!shown(app.item("sidebarPanel")));
+        // The classic toolbar stays as the card's header, without its
+        // navigation row pieces and without the horizontal tab strip.
+        QQuickItem *toolbar = app.item("toolbar");
+        QVERIFY(toolbar);
+        QVERIFY(toolbar->property("zenMode").toBool());
+        app.tabModel->addTab();
+        QTRY_COMPARE(app.tabModel->rowCount(), 2);
+        QVERIFY(!shown(app.item("tabStrip")));
+        QVERIFY(!shown(app.item("breadcrumb")));
+
+        QQuickItem *card = app.item("zenCard");
+        QTRY_VERIFY(shown(card));
+        const QRectF c = card->mapRectToScene(card->boundingRect());
+        QCOMPARE(c.top(), 8.0);
+        QCOMPARE(app.window->height() - c.bottom(), 8.0);
+        QCOMPARE(app.window->width() - c.right(), 8.0);
+        QQuickItem *sidebar = app.item("zenSidebar");
+        const QRectF s = sidebar->mapRectToScene(sidebar->boundingRect());
+        QCOMPARE(c.left() - s.right(), 8.0);
+        if (qEnvironmentVariableIsSet("HYPRFM_TEST_GRAB_ZEN")) {
+            QTest::qWait(600);
+            app.window->grabWindow().save(qEnvironmentVariable("HYPRFM_TEST_GRAB_ZEN"));
+        }
+
+        setLayout(app, "classic");
+        QTRY_VERIFY(shown(app.item("sidebarPanel")));
+        QVERIFY(!shown(app.item("zenSidebar")));
+        QVERIFY(!toolbar->property("zenMode").toBool());
+        QTRY_VERIFY(shown(app.item("tabStrip")));
+        QVERIFY(shown(app.item("breadcrumb")));
+    }
+
+    void testZenSwitchKeepsTabsSplitAndSearch()
+    {
+        App app;
+        QVERIFY(app.load());
+        QTemporaryDir dir;
+        QFile f(dir.path() + "/readme.txt");
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("x");
+        f.close();
+
+        app.tabModel->addTab();
+        QTRY_COMPARE(app.tabModel->rowCount(), 2);
+        app.tabModel->setActiveIndex(1);
+        app.tabModel->activeTab()->navigateTo(dir.path());
+        QTRY_COMPARE(app.tabModel->activeTab()->currentPath(), dir.path());
+        QVERIFY(QMetaObject::invokeMethod(app.window, "toggleSplitInOrientation",
+                                          Q_ARG(QVariant, QStringLiteral("vertical"))));
+        QTRY_VERIFY(app.tabModel->activeTab()->splitViewEnabled());
+        QVERIFY(QMetaObject::invokeMethod(app.window, "openSearch"));
+        QTRY_VERIFY(app.window->property("searchMode").toBool());
+        QVERIFY(QMetaObject::invokeMethod(app.window, "handleSearchQuery",
+                                          Q_ARG(QVariant, QStringLiteral("readme"))));
+        const QString pane = app.window->property("activePane").toString();
+        QVERIFY(QMetaObject::invokeMethod(app.window, "setPaneFilterPanelOpen",
+                                          Q_ARG(QVariant, pane), Q_ARG(QVariant, true)));
+
+        auto check = [&] {
+            QCOMPARE(app.tabModel->rowCount(), 2);
+            QCOMPARE(app.tabModel->activeIndex(), 1);
+            QVERIFY(app.tabModel->activeTab()->splitViewEnabled());
+            QCOMPARE(app.window->property("activePane").toString(), pane);
+            QVERIFY(app.window->property("searchMode").toBool());
+            QTRY_COMPARE(app.searchProxy->property("searchQuery").toString(), QStringLiteral("readme"));
+            QVariant open;
+            QVERIFY(QMetaObject::invokeMethod(app.window, "paneFilterPanelOpen",
+                                              Q_RETURN_ARG(QVariant, open), Q_ARG(QVariant, pane)));
+            QVERIFY(open.toBool());
+        };
+        setLayout(app, "zen");
+        QTRY_VERIFY(shown(app.item("zenSidebar")));
+        check();
+        setLayout(app, "classic");
+        QTRY_VERIFY(shown(app.item("sidebarPanel")));
+        check();
+    }
+
     void testSettingsAboutShowsVersion()
     {
         QCoreApplication::setApplicationVersion(QStringLiteral("v9.9.9-test"));

@@ -7,6 +7,7 @@ import QtQuick.Window
 import HyprFM
 import "components" as Components
 import "knowledge" as Knowledge
+import "zen" as Zen
 import Quill as Q
 
 ApplicationWindow {
@@ -172,6 +173,10 @@ ApplicationWindow {
     // ── Sidebar visibility (local property; config.sidebarVisible is read-only) ─
     property bool sidebarVisible: config.sidebarVisible
     property int sidebarWidth: config.sidebarWidth
+
+    // Zen layout: one sidebar (address bar, Essentials, vertical tabs) beside
+    // a floating content card. Same models, views and handlers as classic.
+    readonly property bool zenLayout: config.layout === "zen"
 
     // Below sidebar_auto_hide_width the sidebar folds away by itself, and comes
     // back when the window grows again - unless the user has since decided for
@@ -4450,6 +4455,11 @@ ApplicationWindow {
     }
 
     // ── Layout ──────────────────────────────────────────────────────────────
+    Zen.ZenBackdrop {
+        anchors.fill: parent
+        visible: root.zenLayout
+    }
+
     RowLayout {
         id: mainContent
         anchors.fill: parent
@@ -4457,9 +4467,40 @@ ApplicationWindow {
         LayoutMirroring.enabled: config.sidebarPosition === "right"
         LayoutMirroring.childrenInherit: false
 
+        // Zen sidebar (only built in the Zen layout)
+        Loader {
+            id: zenSidebarLoader
+            active: root.zenLayout
+            visible: active
+            Layout.preferredWidth: root.sidebarWidth
+            Layout.fillHeight: true
+            sourceComponent: Component {
+                Zen.ZenSidebar {
+                    window: root
+                    onRight: config.sidebarPosition === "right"
+                    minWidth: root.minSidebarWidth
+                    maxWidth: root.maxSidebarWidth
+                    topRow.showWindowControls: root.useIntegratedWindowControls
+                    topRow.windowButtonLayout: config.windowButtonLayout
+                    topRow.canGoBack: root.activePaneCanGoBack()
+                    topRow.canGoForward: root.activePaneCanGoForward()
+                    topRow.canGoUp: !root.isRecentsView
+                    topRow.onBackRequested: root.goActivePaneBack()
+                    topRow.onForwardRequested: root.goActivePaneForward()
+                    topRow.onUpRequested: root.goActivePaneUp()
+                    topRow.onCloseRequested: root.close()
+                    topRow.onMinimizeRequested: root.showMinimized()
+                    topRow.onMaximizeRequested: root.visibility === Window.Maximized ? root.showNormal() : root.showMaximized()
+                    onWidthRequested: (width) => root.sidebarWidth = root.clampedSidebarWidth(width)
+                    onWidthCommitted: config.saveSidebarWidth(root.sidebarWidth)
+                }
+            }
+        }
+
         // Sidebar (full height, animated)
         Item {
                 id: sidebarHost
+                visible: !root.zenLayout
                 Layout.preferredWidth: root.sidebarVisible ? root.sidebarWidth : 0
                 Layout.fillHeight: true
                 clip: true
@@ -4559,13 +4600,37 @@ ApplicationWindow {
                 }
         }
 
-        // Right panel: toolbar + content
+        // Right panel: toolbar + content. In Zen it is the floating card.
         Item {
+                id: contentPanel
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                Layout.margins: root.zenLayout ? 8 : 0
+
+                // Static shadow, then the card itself (Zen only).
+                Rectangle {
+                    visible: root.zenLayout
+                    anchors.fill: parent
+                    anchors.topMargin: 2
+                    anchors.bottomMargin: -3
+                    anchors.leftMargin: -1
+                    anchors.rightMargin: -1
+                    radius: Theme.radiusLarge + 1
+                    color: Qt.rgba(Theme.crust.r, Theme.crust.g, Theme.crust.b, 0.35)
+                }
+                Rectangle {
+                    id: zenCard
+                    objectName: "zenCard"
+                    visible: root.zenLayout
+                    anchors.fill: parent
+                    radius: Theme.radiusLarge
+                    color: Theme.containerColor(Theme.base, 0.65)
+                    border.width: 1
+                    border.color: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.07)
+                }
 
                 Rectangle {
-                    visible: root.sidebarVisible
+                    visible: root.sidebarVisible && !root.zenLayout
                     x: config.sidebarPosition === "right" ? parent.width - 1 : -1
                     y: 0
                     width: 2
@@ -4581,8 +4646,10 @@ ApplicationWindow {
             // Toolbar with integrated tabs
             Toolbar {
                 id: toolbar
+                objectName: "toolbar"
                 z: 5
                 Layout.fillWidth: true
+                zenMode: root.zenLayout
                 window: root
                 activeTab: tabModel.activeTab
                 navigationPath: panePath(activePane)
@@ -4649,10 +4716,11 @@ ApplicationWindow {
                 id: contentArea
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                color: Theme.containerColor(Theme.base, 0.65)
+                color: root.zenLayout ? "transparent" : Theme.containerColor(Theme.base, 0.65)
 
                 // Curved mantle fills for inverse rounded corners
                 Shape {
+                    visible: !root.zenLayout
                     z: 1; width: Theme.radiusMedium; height: Theme.radiusMedium
                     anchors.top: parent.top; anchors.left: parent.left
                     ShapePath {
@@ -4668,6 +4736,7 @@ ApplicationWindow {
                     }
                 }
                 Shape {
+                    visible: !root.zenLayout
                     z: 1; width: Theme.radiusMedium; height: Theme.radiusMedium
                     anchors.top: parent.top; anchors.right: parent.right
                     ShapePath {
@@ -4944,6 +5013,8 @@ ApplicationWindow {
                 StatusBar {
                     objectName: "statusBar"
                     Layout.fillWidth: true
+                    visible: !root.zenLayout || config.zenShowStatusBar
+                    color: root.zenLayout ? "transparent" : Theme.mantle
                     itemCount: root.activeItemCount()
                     folderCount: root.activeFolderCount()
                     searchStatus: root.searchMode && root.searchServiceForPane(activePane).isSearching

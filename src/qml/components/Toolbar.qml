@@ -8,6 +8,9 @@ Rectangle {
     Accessible.name: "Navigation toolbar"
 
     property bool filePickerMode: false
+    // Zen layout: the toolbar is the content card's header. Navigation, the
+    // address bar, window controls and tabs live in the Zen sidebar instead.
+    property bool zenMode: false
     property var activeTab: null
     property string navigationPath: ""
     property bool canGoBack: false
@@ -98,7 +101,7 @@ Rectangle {
     }
 
     implicitHeight: toolbarColumn.implicitHeight
-    color: Theme.mantle
+    color: zenMode ? "transparent" : Theme.mantle
 
     DragHandler {
         enabled: root.showWindowControls && root.window
@@ -130,7 +133,7 @@ Rectangle {
             HoverRect {
                 id: sidebarReveal
                 objectName: "sidebarToggleButton"
-                readonly property bool shown: !root.sidebarVisible || config.sidebarHeader === "none"
+                readonly property bool shown: !root.zenMode && (!root.sidebarVisible || config.sidebarHeader === "none")
                 readonly property real reservedWidth: shown ? Theme.controlSize + 4 : 0
 
                 width: Theme.controlSize
@@ -182,34 +185,23 @@ Rectangle {
                 }
 
                 // Left-side window controls
-                Repeater {
-                    model: root.showWindowControls ? root._parsedLayout.left : []
-                    delegate: HoverRect {
-                        required property string modelData
-                        width: Theme.controlSize; height: Theme.controlSize
-                        tooltip: modelData === "close" ? "Close" : modelData === "minimize" ? "Minimize" : "Maximize"
-                        color: modelData === "close" && hovered
-                            ? Qt.rgba(Theme.error.r, Theme.error.g, Theme.error.b, 0.9)
-                            : (hovered ? Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.1) : "transparent")
-                        onClicked: {
-                            if (modelData === "close") root.closeRequested()
-                            else if (modelData === "minimize") root.minimizeRequested()
-                            else if (modelData === "maximize") root.maximizeRequested()
-                        }
-                        IconX { anchors.centerIn: parent; size: 14; color: parent.modelData === "close" && parent.hovered ? Theme.base : Theme.text; visible: parent.modelData === "close" }
-                        IconMinus { anchors.centerIn: parent; size: 14; color: Theme.text; visible: parent.modelData === "minimize" }
-                        IconSquare { anchors.centerIn: parent; size: 12; color: Theme.text; visible: parent.modelData === "maximize" }
-                    }
+                WindowControls {
+                    visible: !root.zenMode && buttons.length > 0
+                    buttons: root.showWindowControls ? root._parsedLayout.left : []
+                    onCloseRequested: root.closeRequested()
+                    onMinimizeRequested: root.minimizeRequested()
+                    onMaximizeRequested: root.maximizeRequested()
                 }
 
                 Item {
-                    visible: root.showWindowControls && root._parsedLayout.left.length > 0
+                    visible: !root.zenMode && root.showWindowControls && root._parsedLayout.left.length > 0
                     width: visible ? 4 : 0
                     height: 1
                 }
 
                 // Back button
                 HoverRect {
+                    visible: !root.zenMode
                     width: Theme.controlSize; height: Theme.controlSize
                     hoverEnabled: root.canGoBack
                     opacity: hoverEnabled ? 1.0 : 0.4
@@ -221,6 +213,7 @@ Rectangle {
 
                 // Forward button
                 HoverRect {
+                    visible: !root.zenMode
                     width: Theme.controlSize; height: Theme.controlSize
                     hoverEnabled: root.canGoForward
                     opacity: hoverEnabled ? 1.0 : 0.4
@@ -232,6 +225,7 @@ Rectangle {
 
                 // Up button
                 HoverRect {
+                    visible: !root.zenMode
                     width: Theme.controlSize; height: Theme.controlSize
                     hoverEnabled: !root.isRecentsView
                     opacity: hoverEnabled ? 1.0 : 0.4
@@ -246,11 +240,17 @@ Rectangle {
                     id: breadcrumb
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    visible: !root.searchMode
+                    visible: !root.searchMode && !root.zenMode
                     path: root.navigationPath
                     activeTab: root.activeTab
                     isRecentsView: root.isRecentsView
                     onNavigateRequested: (targetPath) => root.navigateRequested(targetPath)
+                }
+
+                // Zen: the address bar is in the sidebar; keep the tools right-aligned.
+                Item {
+                    Layout.fillWidth: true
+                    visible: root.zenMode && !root.searchMode
                 }
 
                 // Search bar (shown in search mode)
@@ -483,30 +483,18 @@ Rectangle {
                 }
 
                 Item {
-                    visible: root.showWindowControls && root._parsedLayout.right.length > 0
+                    visible: !root.zenMode && root.showWindowControls && root._parsedLayout.right.length > 0
                     width: visible ? 4 : 0
                     height: 1
                 }
 
                 // Right-side window controls
-                Repeater {
-                    model: root.showWindowControls ? root._parsedLayout.right : []
-                    delegate: HoverRect {
-                        required property string modelData
-                        width: Theme.controlSize; height: Theme.controlSize
-                        tooltip: modelData === "close" ? "Close" : modelData === "minimize" ? "Minimize" : "Maximize"
-                        color: modelData === "close" && hovered
-                            ? Qt.rgba(Theme.error.r, Theme.error.g, Theme.error.b, 0.9)
-                            : (hovered ? Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.1) : "transparent")
-                        onClicked: {
-                            if (modelData === "close") root.closeRequested()
-                            else if (modelData === "minimize") root.minimizeRequested()
-                            else if (modelData === "maximize") root.maximizeRequested()
-                        }
-                        IconX { anchors.centerIn: parent; size: 14; color: parent.modelData === "close" && parent.hovered ? Theme.base : Theme.text; visible: parent.modelData === "close" }
-                        IconMinus { anchors.centerIn: parent; size: 14; color: Theme.text; visible: parent.modelData === "minimize" }
-                        IconSquare { anchors.centerIn: parent; size: 12; color: Theme.text; visible: parent.modelData === "maximize" }
-                    }
+                WindowControls {
+                    visible: !root.zenMode && buttons.length > 0
+                    buttons: root.showWindowControls ? root._parsedLayout.right : []
+                    onCloseRequested: root.closeRequested()
+                    onMinimizeRequested: root.minimizeRequested()
+                    onMaximizeRequested: root.maximizeRequested()
                 }
             }
         }
@@ -541,7 +529,7 @@ Rectangle {
         Item {
             id: tabBarRow
             Layout.fillWidth: true
-            Layout.preferredHeight: !root.filePickerMode && tabModel.count > 1 ? Math.round(36 * Theme.uiScale) : 0
+            Layout.preferredHeight: !root.filePickerMode && !root.zenMode && tabModel.count > 1 ? Math.round(36 * Theme.uiScale) : 0
             visible: Layout.preferredHeight > 0 || tabBarHeightAnim.running
             clip: true
 
