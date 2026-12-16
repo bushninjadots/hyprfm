@@ -640,6 +640,8 @@ void PreviewService::requestPreview(const QString &requester, const QString &pat
     }
 
     m_pool->start([this, requester, path, kind, password, generation]() {
+        if (!isCurrent(requester, generation))
+            return;
         const QVariantMap data = buildPreview(path, kind, password);
 
         // Cheap early-out so a superseded worker doesn't queue a no-op onto
