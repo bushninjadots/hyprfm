@@ -12,6 +12,7 @@
 #include <QFontDatabase>
 #include <QFontInfo>
 #include <QProcess>
+#include <QElapsedTimer>
 #include <QRegularExpression>
 #include <QRawFont>
 #include <QStandardPaths>
@@ -250,7 +251,14 @@ namespace {
 QByteArray readBoundedOutput(QProcess &proc, qint64 readLimit)
 {
     QByteArray data;
+    QElapsedTimer deadline;
+    deadline.start();
     while (proc.state() != QProcess::NotRunning) {
+        if (deadline.elapsed() >= 10000) {
+            proc.kill();
+            proc.waitForFinished(1000);
+            break;
+        }
         if (!proc.waitForReadyRead(100))
             proc.waitForFinished(100);
         data += proc.readAllStandardOutput();
@@ -261,6 +269,8 @@ QByteArray readBoundedOutput(QProcess &proc, qint64 readLimit)
         }
     }
     data += proc.readAllStandardOutput();
+    if (data.size() > readLimit)
+        data.truncate(readLimit);
     return data;
 }
 
@@ -640,6 +650,8 @@ void PreviewService::requestPreview(const QString &requester, const QString &pat
     }
 
     m_pool->start([this, requester, path, kind, password, generation]() {
+        if (!isCurrent(requester, generation))
+            return;
         const QVariantMap data = buildPreview(path, kind, password);
 
         // Cheap early-out so a superseded worker doesn't queue a no-op onto
