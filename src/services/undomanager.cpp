@@ -250,6 +250,21 @@ void UndoManager::undo()
     if (m_undoStack.isEmpty() || m_fileOps->busy())
         return;
 
+    // Refuse to undo creation when the user has since added content.
+    const UndoRecord &pending = m_undoStack.top();
+    if (pending.type == UndoRecord::CreateFolder || pending.type == UndoRecord::CreateFile) {
+        for (const auto &path : pending.createdPaths) {
+            const QFileInfo info(path);
+            if (info.isSymLink() || !info.exists())
+                return;
+            if (pending.type == UndoRecord::CreateFolder) {
+                if (!info.isDir() || !QDir(path).isEmpty(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot))
+                    return;
+            } else if (!info.isFile() || info.size() != 0) {
+                return;
+            }
+        }
+    }
     UndoRecord rec = m_undoStack.pop();
     m_isUndoRedo = true;
     executeUndo(rec);
@@ -305,7 +320,7 @@ void UndoManager::executeUndo(const UndoRecord &rec)
 
     case UndoRecord::CreateFolder:
         for (const auto &p : rec.createdPaths)
-            QDir(p).removeRecursively();
+            QDir().rmdir(p);
         break;
 
     case UndoRecord::CreateFile:
