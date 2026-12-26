@@ -186,7 +186,47 @@ void GioTransferWorker::execute(const QList<TransferItem> &items, bool moveOpera
             g_object_unref(targetParent);
         }
 
+        // Query source file type BEFORE moving any existing target out to backupPath,
+        // so a missing/unreadable source never disturbs the destination.
+        GFile *sourceFile = gFileForLocation(item.sourcePath);
+        GError *infoErr = nullptr;
+        GFileInfo *info = g_file_query_info(sourceFile,
+            G_FILE_ATTRIBUTE_STANDARD_TYPE,
+            G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
+            m_cancellable, &infoErr);
+
+        if (!info) {
+            success = false;
+            errorMsg = gErrorToUserMessage(infoErr);
+            if (infoErr) g_error_free(infoErr);
+            g_object_unref(sourceFile);
+            g_object_unref(targetFile);
+            break;
+        }
+
+        GFileType fileType = g_file_info_get_file_type(info);
+        g_object_unref(info);
+
         // Handle backup if overwrite + backupPath set
+        bool backedUp = false;
+        auto restoreBackup = [&]() {
+            if (!backedUp)
+                return;
+            GFile *backupFile = gFileForLocation(item.backupPath);
+            GFile *restoreTarget = gFileForLocation(item.targetPath);
+            GError *rbErr = nullptr;
+            g_file_move(backupFile, restoreTarget, G_FILE_COPY_NONE, nullptr, nullptr, nullptr, &rbErr);
+            if (rbErr) {
+                qCWarning(lcTransfer).nospace()
+                    << "failed to restore backup " << item.backupPath
+                    << " -> " << item.targetPath << ": " << rbErr->message;
+                g_error_free(rbErr);
+            }
+            g_object_unref(backupFile);
+            g_object_unref(restoreTarget);
+            backedUp = false;
+        };
+
         if (item.overwrite && !item.backupPath.isEmpty()) {
             GFile *existingTarget = gFileForLocation(item.targetPath);
             GFile *backupFile = gFileForLocation(item.backupPath);
@@ -211,29 +251,12 @@ void GioTransferWorker::execute(const QList<TransferItem> &items, bool moveOpera
                 errorMsg = tr("Could not back up %1 before overwriting: %2")
                     .arg(item.targetPath, gErrorToUserMessage(mvErr));
                 g_error_free(mvErr);
+                g_object_unref(sourceFile);
+                g_object_unref(targetFile);
                 break;
             }
+            backedUp = true;
         }
-
-        // Query source file type
-        GFile *sourceFile = gFileForLocation(item.sourcePath);
-        GError *infoErr = nullptr;
-        GFileInfo *info = g_file_query_info(sourceFile,
-            G_FILE_ATTRIBUTE_STANDARD_TYPE,
-            G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
-            m_cancellable, &infoErr);
-
-        if (!info) {
-            success = false;
-            errorMsg = gErrorToUserMessage(infoErr);
-            if (infoErr) g_error_free(infoErr);
-            g_object_unref(sourceFile);
-            g_object_unref(targetFile);
-            break;
-        }
-
-        GFileType fileType = g_file_info_get_file_type(info);
-        g_object_unref(info);
 
         GFileCopyFlags flags = static_cast<GFileCopyFlags>(
             G_FILE_COPY_ALL_METADATA | (item.overwrite ? G_FILE_COPY_OVERWRITE : 0));
@@ -246,6 +269,7 @@ void GioTransferWorker::execute(const QList<TransferItem> &items, bool moveOpera
                 G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
                 m_cancellable, &slErr);
             if (!slInfo) {
+                restoreBackup();
                 success = false;
                 errorMsg = gErrorToUserMessage(slErr);
                 if (slErr) g_error_free(slErr);
@@ -259,6 +283,7 @@ void GioTransferWorker::execute(const QList<TransferItem> &items, bool moveOpera
                 ? g_file_info_get_symlink_target(slInfo)
                 : nullptr;
             if (!slTarget) {
+                restoreBackup();
                 success = false;
                 errorMsg = tr("Could not read symbolic link target");
                 g_object_unref(slInfo);
@@ -270,6 +295,7 @@ void GioTransferWorker::execute(const QList<TransferItem> &items, bool moveOpera
             GError *mkErr = nullptr;
             g_file_make_symbolic_link(targetFile, slTarget, m_cancellable, &mkErr);
             if (mkErr) {
+                restoreBackup();
                 success = false;
                 errorMsg = gErrorToUserMessage(mkErr);
                 g_error_free(mkErr);
@@ -282,6 +308,7 @@ void GioTransferWorker::execute(const QList<TransferItem> &items, bool moveOpera
             m_completedBytes += 1;
         } else if (fileType == G_FILE_TYPE_DIRECTORY) {
             if (!copyRecursive(sourceFile, targetFile, flags, &errorMsg)) {
+                restoreBackup();
                 success = false;
                 qCWarning(lcTransfer).nospace()
                     << "directory copy failed  src=" << item.sourcePath
@@ -321,6 +348,7 @@ void GioTransferWorker::execute(const QList<TransferItem> &items, bool moveOpera
             }
 
             if (!ok) {
+                restoreBackup();
                 success = false;
                 if (errorMsg.isEmpty()) {
                     const QString raw = gErrorToUserMessage(cpErr);

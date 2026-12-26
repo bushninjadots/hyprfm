@@ -302,6 +302,41 @@ private slots:
         thread.quit();
         QVERIFY(thread.wait(5000));
     }
+
+    void testFailedOverwriteRestoresExistingTarget()
+    {
+        TestDir src, dst, backup;
+        dst.createFile("target.txt", "original target content");
+        const QString targetPath = dst.path() + "/target.txt";
+        const QString backupPath = backup.path() + "/target.txt.bak";
+        const QString missingSource = src.path() + "/does-not-exist.txt";
+
+        GioTransferWorker worker;
+        QList<GioTransferWorker::TransferItem> items;
+        items.append({missingSource, targetPath, backupPath, true});
+
+        QSignalSpy finishSpy(&worker, &GioTransferWorker::finished);
+
+        QThread thread;
+        worker.moveToThread(&thread);
+        connect(&thread, &QThread::started, &worker, [&]() {
+            worker.execute(items, false);
+        });
+        connect(&worker, &GioTransferWorker::finished, &thread, &QThread::quit);
+        thread.start();
+
+        QVERIFY(finishSpy.wait(10000));
+        QCOMPARE(finishSpy.constFirst().at(0).toBool(), false);
+        QVERIFY2(QFile::exists(targetPath),
+                 "Existing target disappeared after failed overwrite transfer");
+        QFile check(targetPath);
+        QVERIFY(check.open(QIODevice::ReadOnly));
+        QCOMPARE(check.readAll(), QByteArray("original target content"));
+        QVERIFY(!QFile::exists(backupPath));
+
+        thread.quit();
+        QVERIFY(thread.wait(5000));
+    }
 };
 
 QTEST_GUILESS_MAIN(TestGioTransferWorker)
