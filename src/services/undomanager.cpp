@@ -229,18 +229,18 @@ QVariantMap UndoManager::renameResolvedItems(const QVariantList &operations)
 
 void UndoManager::createFolder(const QString &parentPath, const QString &name)
 {
-    m_fileOps->createFolder(parentPath, name);
-    QString created = QDir(parentPath).filePath(name);
-    if (QDir(created).exists())
+    if (m_fileOps->createFolder(parentPath, name)) {
+        const QString created = QDir(parentPath).filePath(name);
         record({UndoRecord::CreateFolder, {}, parentPath, {}, name, {created}, {}});
+    }
 }
 
 void UndoManager::createFile(const QString &parentPath, const QString &name)
 {
-    m_fileOps->createFile(parentPath, name);
-    QString created = QDir(parentPath).filePath(name);
-    if (QFile::exists(created))
+    if (m_fileOps->createFile(parentPath, name)) {
+        const QString created = QDir(parentPath).filePath(name);
         record({UndoRecord::CreateFile, {}, parentPath, {}, name, {created}, {}});
+    }
 }
 
 // ── Undo ─────────────────────────────────────────────────────────────────
@@ -249,6 +249,22 @@ void UndoManager::undo()
 {
     if (m_undoStack.isEmpty() || m_fileOps->busy())
         return;
+
+    // Refuse to undo creation when the user has since added content or replaced the entry.
+    const UndoRecord &pending = m_undoStack.top();
+    if (pending.type == UndoRecord::CreateFolder || pending.type == UndoRecord::CreateFile) {
+        for (const auto &path : pending.createdPaths) {
+            const QFileInfo info(path);
+            if (info.isSymLink() || !info.exists())
+                return;
+            if (pending.type == UndoRecord::CreateFolder) {
+                if (!info.isDir() || !QDir(path).isEmpty(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot))
+                    return;
+            } else if (!info.isFile() || info.size() != 0) {
+                return;
+            }
+        }
+    }
 
     UndoRecord rec = m_undoStack.pop();
     m_isUndoRedo = true;
@@ -262,7 +278,9 @@ void UndoManager::executeUndo(const UndoRecord &rec)
 {
     switch (rec.type) {
     case UndoRecord::Copy: {
-        const int opId = m_fileOps->deleteFiles(rec.createdPaths);
+        // Send undone copies to Trash so any edits or new files placed in the
+        // copy after pasting remain recoverable instead of being permanently erased.
+        const int opId = m_fileOps->trashFiles(rec.createdPaths);
         if (opId >= 0 && hasBackupPaths(rec.backupPaths)) {
             auto conn = std::make_shared<QMetaObject::Connection>();
             *conn = connect(m_fileOps, &FileOperations::operationFinished,
@@ -305,7 +323,7 @@ void UndoManager::executeUndo(const UndoRecord &rec)
 
     case UndoRecord::CreateFolder:
         for (const auto &p : rec.createdPaths)
-            QDir(p).removeRecursively();
+            QDir().rmdir(p);
         break;
 
     case UndoRecord::CreateFile:

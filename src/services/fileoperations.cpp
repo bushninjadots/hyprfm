@@ -643,9 +643,13 @@ bool makeDirectorySync(const QString &path, QString *error = nullptr)
 {
     const QString normalized = normalizeLocation(path);
     if (!isUriPath(normalized)) {
-        const bool ok = QDir().mkpath(normalized);
+        // Use mkdir (not mkpath) so pre-existing folders report failure instead
+        // of tricking callers (like UndoManager) into thinking a new folder was created.
+        const bool ok = QDir().mkdir(normalized);
         if (!ok && error)
-            *error = QStringLiteral("Could not create folder");
+            *error = QFileInfo::exists(normalized)
+                ? QStringLiteral("'%1' already exists").arg(locationFileName(normalized))
+                : QStringLiteral("Could not create folder");
         return ok;
     }
 
@@ -1741,34 +1745,36 @@ QVariantMap FileOperations::renameResolvedItems(const QVariantList &operations)
     return renameResult(true, {}, changedPaths);
 }
 
-void FileOperations::createFolder(const QString &parentPath, const QString &name)
+bool FileOperations::createFolder(const QString &parentPath, const QString &name)
 {
     if (const QString nameError = entryNameError(name); !nameError.isEmpty()) {
         emit operationFinished(false, nameError);
-        return;
+        return false;
     }
     const QString targetPath = joinLocation(parentPath, name);
     QString error;
-    if (makeDirectorySync(targetPath, &error) || error.isEmpty()) {
+    if (makeDirectorySync(targetPath, &error)) {
         emitChangedPaths({targetPath});
-        return;
+        return true;
     }
-    emit operationFinished(false, error);
+    emit operationFinished(false, error.isEmpty() ? QStringLiteral("Could not create folder") : error);
+    return false;
 }
 
-void FileOperations::createFile(const QString &parentPath, const QString &name)
+bool FileOperations::createFile(const QString &parentPath, const QString &name)
 {
     if (const QString nameError = entryNameError(name); !nameError.isEmpty()) {
         emit operationFinished(false, nameError);
-        return;
+        return false;
     }
     const QString targetPath = joinLocation(parentPath, name);
     QString error;
-    if (createEmptyFileSync(targetPath, &error) || error.isEmpty()) {
+    if (createEmptyFileSync(targetPath, &error)) {
         emitChangedPaths({targetPath});
-        return;
+        return true;
     }
-    emit operationFinished(false, error);
+    emit operationFinished(false, error.isEmpty() ? QStringLiteral("Could not create file") : error);
+    return false;
 }
 
 void FileOperations::openFile(const QString &path)

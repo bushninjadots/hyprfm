@@ -60,8 +60,8 @@ public:
     Q_INVOKABLE int deleteFiles(const QStringList &paths);
     Q_INVOKABLE bool rename(const QString &path, const QString &newName);
     Q_INVOKABLE QVariantMap renameResolvedItems(const QVariantList &operations);
-    Q_INVOKABLE void createFolder(const QString &parentPath, const QString &name);
-    Q_INVOKABLE void createFile(const QString &parentPath, const QString &name);
+    Q_INVOKABLE bool createFolder(const QString &parentPath, const QString &name);
+    Q_INVOKABLE bool createFile(const QString &parentPath, const QString &name);
     Q_INVOKABLE void openFile(const QString &path);
     Q_INVOKABLE void openInEditor(const QString &path);
     Q_INVOKABLE bool pathExists(const QString &path) const;

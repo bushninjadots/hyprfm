@@ -8,6 +8,7 @@
 
 #include "services/fileoperations.h"
 #include "services/undomanager.h"
+#include "services/xdgtrash.h"
 
 class TestUndoManager : public QObject
 {
@@ -211,6 +212,120 @@ private slots:
             QVERIFY(file.open(QIODevice::ReadOnly));
             QCOMPARE(QString::fromUtf8(file.readAll()), QString("aaa"));
         }
+    }
+
+    void testUndoCreateFolderProtectsPopulatedFolder()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+
+        FileOperations fileOps;
+        UndoManager undoManager(&fileOps);
+
+        undoManager.createFolder(dir.path(), QStringLiteral("Project"));
+        const QString folderPath = dir.path() + "/Project";
+        QVERIFY(QDir(folderPath).exists());
+
+        const QString keepPath = folderPath + "/important.txt";
+        {
+            QFile file(keepPath);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("do not delete");
+        }
+
+        undoManager.undo();
+        QVERIFY(QDir(folderPath).exists());
+        QVERIFY(QFile::exists(keepPath));
+    }
+
+    void testUndoCreateFileProtectsEditedFile()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+
+        FileOperations fileOps;
+        UndoManager undoManager(&fileOps);
+
+        undoManager.createFile(dir.path(), QStringLiteral("notes.txt"));
+        const QString filePath = dir.path() + "/notes.txt";
+        QVERIFY(QFile::exists(filePath));
+
+        {
+            QFile file(filePath);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("important notes");
+        }
+
+        undoManager.undo();
+        QVERIFY(QFile::exists(filePath));
+    }
+
+    void testUndoCreateFolderIgnoresPreExistingFolder()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+
+        const QString existingPath = dir.path() + "/Existing";
+        QVERIFY(QDir().mkdir(existingPath));
+
+        FileOperations fileOps;
+        UndoManager undoManager(&fileOps);
+
+        undoManager.createFolder(dir.path(), QStringLiteral("Existing"));
+        QVERIFY(!undoManager.canUndo());
+        QVERIFY(QDir(existingPath).exists());
+    }
+
+    void testUndoCopySendsTargetToTrash()
+    {
+        QTemporaryDir srcDir;
+        QTemporaryDir dstDir;
+        QVERIFY(srcDir.isValid());
+        QVERIFY(dstDir.isValid());
+
+        const QString sourcePath = srcDir.path() + "/doc.txt";
+        const QString targetPath = dstDir.path() + "/doc.txt";
+        {
+            QFile file(sourcePath);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("original");
+        }
+
+        FileOperations fileOps;
+        UndoManager undoManager(&fileOps);
+        QSignalSpy finishSpy(&fileOps, &FileOperations::operationFinished);
+
+        undoManager.copyFiles({sourcePath}, dstDir.path());
+        QVERIFY(finishSpy.wait(5000));
+        QCOMPARE(finishSpy.at(0).at(0).toBool(), true);
+        QVERIFY(QFile::exists(targetPath));
+
+        // User edits the copied file before pressing Undo.
+        {
+            QFile file(targetPath);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("user edit after copy");
+        }
+
+        finishSpy.clear();
+        undoManager.undo();
+        QVERIFY(finishSpy.wait(5000));
+        QVERIFY(!QFile::exists(targetPath));
+        // The file must be recoverable from Trash rather than permanently erased.
+        // GLib honors XDG_DATA_HOME directly while QStandardPaths test mode redirects Qt's lookup.
+        const QString dataHome = qEnvironmentVariable("XDG_DATA_HOME",
+                                                      QDir::homePath() + "/.local/share");
+        bool foundInTrash = false;
+        const QDir trashFilesDir(dataHome + "/Trash/files");
+        for (const QFileInfo &entry : trashFilesDir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot)) {
+            if (QDir::cleanPath(XdgTrash::readEntry(entry.absoluteFilePath()).originalPath)
+                == QDir::cleanPath(targetPath)) {
+                foundInTrash = true;
+                break;
+            }
+        }
+        QVERIFY2(foundInTrash,
+                 "Undoing a Copy permanently deleted the edited copy instead of trashing it");
     }
 };
 
