@@ -380,7 +380,7 @@ FocusScope {
                             width: root.millerIconSize; height: root.millerIconSize
                             anchors.verticalCenter: parent.verticalCenter
                             source: "image://icon/" + parentDelegate.fileIconName + "?theme=" + config.iconTheme + "&r=" + config.iconRevision
-                                    + (parentDelegate.isDir && Theme.hasFolderTint ? "&color=" + Theme.folderTint : "")
+                                    + (parentDelegate.isDir && Theme.hasFolderTint ? "&color=" + Theme.folderTint : (Theme.iconInk !== "" ? "&color=" + Theme.iconInk : ""))
                             sourceSize: Qt.size(root.millerIconSize * Screen.devicePixelRatio,
                                                 root.millerIconSize * Screen.devicePixelRatio)
                             asynchronous: true
@@ -902,7 +902,7 @@ FocusScope {
                                 visible: !millerThumb.visible
                                 opacity: currentDelegate.fileName.startsWith(".") ? Theme.hiddenIconOpacity : 1
                                 source: "image://icon/" + currentDelegate.fileIconName + "?theme=" + config.iconTheme + "&r=" + config.iconRevision
-                                        + (currentDelegate.isDir && Theme.hasFolderTint ? "&color=" + Theme.folderTint : "")
+                                        + (currentDelegate.isDir && Theme.hasFolderTint ? "&color=" + Theme.folderTint : (Theme.iconInk !== "" ? "&color=" + Theme.iconInk : ""))
                                 sourceSize: Qt.size((root.millerIconSize + 2) * Screen.devicePixelRatio,
                                                     (root.millerIconSize + 2) * Screen.devicePixelRatio)
                                 asynchronous: true
@@ -1539,7 +1539,7 @@ FocusScope {
                                     width: 14; height: 14
                                     anchors.verticalCenter: parent.verticalCenter
                                     source: "image://icon/" + fileIconName + "?theme=" + config.iconTheme + "&r=" + config.iconRevision
-                                            + (isDir && Theme.hasFolderTint ? "&color=" + Theme.folderTint : "")
+                                            + (isDir && Theme.hasFolderTint ? "&color=" + Theme.folderTint : (Theme.iconInk !== "" ? "&color=" + Theme.iconInk : ""))
                                     opacity: fileName.startsWith(".") ? Theme.hiddenIconOpacity : 1
                                     sourceSize: Qt.size(14 * Screen.devicePixelRatio,
                                                         14 * Screen.devicePixelRatio)
@@ -2055,8 +2055,8 @@ FocusScope {
                             anchors.horizontalCenter: parent.horizontalCenter
                             width: 64; height: 64
                             source: previewColumn.fileProps.iconName
-                                ? ("image://icon/" + previewColumn.fileProps.iconName + "?theme=" + config.iconTheme + "&r=" + config.iconRevision)
-                                : ("image://icon/text-x-generic?theme=" + config.iconTheme + "&r=" + config.iconRevision)
+                                ? ("image://icon/" + previewColumn.fileProps.iconName + "?theme=" + config.iconTheme + "&r=" + config.iconRevision + (Theme.iconInk !== "" ? "&color=" + Theme.iconInk : ""))
+                                : ("image://icon/text-x-generic?theme=" + config.iconTheme + "&r=" + config.iconRevision + (Theme.iconInk !== "" ? "&color=" + Theme.iconInk : ""))
                             sourceSize: Qt.size(64, 64)
                             asynchronous: true
                         }

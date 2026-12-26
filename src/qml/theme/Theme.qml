@@ -21,6 +21,10 @@ QtObject {
     property color surface: _boosted("surface", theme.surface)
     property color overlay: _boosted("overlay", theme.overlay)
     property color text: _boosted("text", theme.text)
+    // InkForm is one-colour line art: only tint non-folder icons when a monochrome theme is active.
+    readonly property string iconInk: (typeof config !== "undefined" && config && String(config.iconTheme).toLowerCase() === "inkform")
+        ? String(text).replace("#", "")
+        : ""
     property color subtext: _boosted("subtext", theme.subtext)
     property color muted: _boosted("muted", theme.muted)
     readonly property color _paletteAccent: _boosted("accent", theme.accent)

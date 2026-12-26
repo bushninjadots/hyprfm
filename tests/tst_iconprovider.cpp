@@ -270,13 +270,15 @@ private slots:
             QSKIP("text-x-generic icon not found on this system; skipping tint pixel check");
         }
 
-        // Every opaque pixel in the tinted image should have R=255, G=0, B=0
+        // Every non-transparent pixel in the premultiplied tinted image should
+        // match (255, 0, 0) scaled by its alpha channel.
         bool foundTintedPixel = false;
         for (int y = 0; y < tinted.height(); ++y) {
             for (int x = 0; x < tinted.width(); ++x) {
                 QRgb px = tinted.pixel(x, y);
-                if (qAlpha(px) > 0) {
-                    QCOMPARE(qRed(px),   255);
+                const int a = qAlpha(px);
+                if (a > 0) {
+                    QCOMPARE(qRed(px),   255 * a / 255);
                     QCOMPARE(qGreen(px), 0);
                     QCOMPARE(qBlue(px),  0);
                     foundTintedPixel = true;

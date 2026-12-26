@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import HyprFM
 import Quill as Q
+import "../components/InkGlyphShapes.js" as InkGlyphShapes
 
 GridView {
     id: root
@@ -590,7 +591,7 @@ GridView {
         // The remove transition leaves opacity/scale animated down, and
         // reuseItems recycles that item as-is (view transitions never re-run
         // on reuse) — without this reset the cell comes back blank.
-        GridView.onReused: { opacity = 1; scale = 1 }
+        GridView.onReused: { opacity = 1; scale = 1; inkFx.clear(); glyph.reset() }
         Accessible.role: Accessible.ListItem
         Accessible.name: fileName + (isDir ? ", folder" : "")
         Accessible.selected: isSelected
@@ -606,6 +607,38 @@ GridView {
         required property bool hasImagePreview
         required property bool hasVideoPreview
         required property bool hasPdfPreview
+
+        readonly property var glyphPoints: InkGlyphShapes.shapes[InkGlyphShapes.shapeFor(delegateItem.fileIconName, delegateItem.isDir)] || []
+        readonly property bool glyphOn: root.iconSize >= 64 && glyphPoints.length > 0
+
+        InkIconFx {
+            id: inkFx
+            anchors.centerIn: iconImg
+            iconSize: root.iconSize
+        }
+
+        InkGlyph {
+            id: glyph
+            anchors.centerIn: iconImg
+            iconSize: iconImg.width
+            points: delegateItem.glyphPoints
+            ink: delegateItem.isDir && Theme.hasFolderTint ? Theme.folder : Theme.text
+            visible: delegateItem.glyphOn && !thumbImg.visible
+        }
+
+        HoverHandler {
+            id: iconHover
+            enabled: !root.isDragging          // dragging a file is not a hover
+            onHoveredChanged: {
+                inkFx.hovered = hovered
+                glyph.hovered = hovered
+            }
+            onPointChanged: {
+                if (!hovered || !glyph.visible) return
+                const p = glyph.mapFromItem(delegateItem, point.position.x, point.position.y)
+                glyph.setPointer(p.x, p.y)
+            }
+        }
 
         readonly property bool isSelected: root.selectedIndices.indexOf(index) >= 0
         readonly property bool isCutPending: clipboard.isCut && clipboard.contains(delegateItem.filePath)
@@ -653,6 +686,8 @@ GridView {
             anchors.topMargin: 8
             width: root.iconSize
             height: root.iconSize
+            scale: Theme.reducedMotion ? 1 : (ma.pressed && ma.pressedButton === Qt.LeftButton && !root.isDragging ? 0.94 : (iconHover.hovered ? 1.04 : 1))
+            Behavior on scale { SpringAnimation { spring: 2.6; damping: 0.26 } }
             fillMode: Image.PreserveAspectFit
             source: !delegateItem.hasThumbnail
                 ? ""
@@ -669,15 +704,19 @@ GridView {
 
         Image {
             id: iconImg
-            visible: !thumbImg.visible
+            visible: !thumbImg.visible && !glyph.visible
             opacity: delegateItem.fileName.startsWith(".") ? Theme.hiddenIconOpacity : 1
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.top: parent.top
             anchors.topMargin: 8
             width: root.iconSize
             height: root.iconSize
-            source: "image://icon/" + delegateItem.fileIconName + "?theme=" + config.iconTheme + "&r=" + config.iconRevision
-                    + (delegateItem.isDir && Theme.hasFolderTint ? "&color=" + Theme.folderTint : "")
+            scale: Theme.reducedMotion ? 1 : (ma.pressed && ma.pressedButton === Qt.LeftButton && !root.isDragging ? 0.94 : (iconHover.hovered ? 1.04 : 1))
+            Behavior on scale { SpringAnimation { spring: 2.6; damping: 0.26 } }
+            source: (thumbImg.visible || glyph.visible)
+                    ? ""
+                    : ("image://icon/" + delegateItem.fileIconName + "?theme=" + config.iconTheme + "&r=" + config.iconRevision
+                       + (delegateItem.isDir && Theme.hasFolderTint ? "&color=" + Theme.folderTint : (Theme.iconInk !== "" ? "&color=" + Theme.iconInk : "")))
             sourceSize: Qt.size(root.iconRequestSize, root.iconRequestSize)
             asynchronous: true
         }
@@ -902,6 +941,11 @@ GridView {
                         Qt.point(mapped.x, mapped.y)
                     )
                     return
+                }
+                if (mouse.button === Qt.LeftButton && !root.isDragging) {
+                    inkFx.ripple()
+                    if (glyph.visible) glyph.imprint()
+                    else inkFx.burst()
                 }
                 if (root.singleClickOpen(delegateItem.filePath, delegateItem.isDir, mouse))
                     return

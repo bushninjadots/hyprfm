@@ -128,6 +128,10 @@ list(APPEND hyprfm_qml_module_args
         qml/zen/ZenBottomBar.qml
         qml/zen/ZenFolderIcon.qml
         qml/components/WindowControls.qml
+        qml/components/InkIconFx.qml
+        qml/components/InkFx.js
+        qml/components/InkGlyph.qml
+        qml/components/InkGlyphShapes.js
         qml/views/FileViewContainer.qml
         qml/views/FileGridView.qml
         qml/views/FileDetailedView.qml

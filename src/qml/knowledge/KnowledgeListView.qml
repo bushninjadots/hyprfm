@@ -216,7 +216,7 @@ FocusScope {
                 asynchronous: true
                 source: "image://icon/" + (rowItem.mimeType ? rowItem.mimeType.replace("/", "-") : "text-x-generic")
                     + (typeof config !== "undefined" && config ? "?theme=" + config.iconTheme : "")
-                    + (rowItem.mimeType === "inode/directory" && Theme.hasFolderTint ? "&color=" + Theme.folderTint : "")
+                    + (rowItem.mimeType === "inode/directory" && Theme.hasFolderTint ? "&color=" + Theme.folderTint : (Theme.iconInk !== "" ? "&color=" + Theme.iconInk : ""))
                 Accessible.ignored: true
             }
             Column {

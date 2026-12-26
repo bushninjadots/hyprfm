@@ -232,12 +232,17 @@ public:
 
         // Tint: replace pixel colors with tintColor, preserving alpha
         if (tintColor.isValid()) {
+            if (img.format() != QImage::Format_ARGB32_Premultiplied)
+                img = img.convertToFormat(QImage::Format_ARGB32_Premultiplied);
             for (int y = 0; y < img.height(); ++y) {
                 QRgb *line = reinterpret_cast<QRgb*>(img.scanLine(y));
                 for (int x = 0; x < img.width(); ++x) {
                     int a = qAlpha(line[x]);
                     if (a > 0)
-                        line[x] = qRgba(tintColor.red(), tintColor.green(), tintColor.blue(), a);
+                        // the image is premultiplied: writing the straight tint here made every antialiased
+                        // edge over-bright and clip to white, so only the fully opaque core took the colour
+                        line[x] = qRgba(tintColor.red() * a / 255, tintColor.green() * a / 255,
+                                        tintColor.blue() * a / 255, a);
                 }
             }
         }

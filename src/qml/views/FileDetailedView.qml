@@ -1138,7 +1138,7 @@ FocusScope {
                                 visible: !detThumb.visible
                                 opacity: detRow.fileName.startsWith(".") ? Theme.hiddenIconOpacity : 1
                                 source: "image://icon/" + detRow.fileIconName + "?theme=" + config.iconTheme + "&r=" + config.iconRevision
-                                        + (detRow.isDir && Theme.hasFolderTint ? "&color=" + Theme.folderTint : "")
+                                        + (detRow.isDir && Theme.hasFolderTint ? "&color=" + Theme.folderTint : (Theme.iconInk !== "" ? "&color=" + Theme.iconInk : ""))
                                 sourceSize: Qt.size(root.detailIconSize * Screen.devicePixelRatio,
                                                     root.detailIconSize * Screen.devicePixelRatio)
                                 asynchronous: true
