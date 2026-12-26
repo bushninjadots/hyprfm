@@ -2467,6 +2467,18 @@ int FileOperations::extractArchive(const QString &archivePath, const QString &de
                 pr.start(listProg, listArgs);
                 if (pr.waitForFinished(30000) && pr.exitCode() == 0) {
                     const QString output = QString::fromUtf8(pr.readAllStandardOutput());
+                    // Reject archives containing path-traversal (Zip Slip) or absolute paths.
+                    const QStringList entries = archiveEntriesFromOutput(listProg, output);
+                    for (const QString &entry : entries) {
+                        const QString clean = QDir::cleanPath(entry);
+                        if (QDir::isAbsolutePath(clean)
+                            || clean == QLatin1String("..")
+                            || clean.startsWith(QLatin1String("../"))
+                            || clean.contains(QLatin1String("/../"))
+                            || clean.endsWith(QLatin1String("/.."))) {
+                            return QStringLiteral("Blocked unsafe archive entry: %1").arg(entry);
+                        }
+                    }
                     if (byteBased) {
                         QRegularExpressionMatchIterator it =
                             sizeLineRegex.globalMatch(output);
@@ -2504,6 +2516,7 @@ int FileOperations::extractArchive(const QString &archivePath, const QString &de
             const qint64 baselineBytes = byteBased ? dirTotalBytes(destination) : 0;
             QElapsedTimer sizeScanTimer;
             sizeScanTimer.start();
+            qint64 scanIntervalMs = 250;
             while (pr.state() != QProcess::NotRunning || pr.bytesAvailable()) {
                 if (cancelled->loadRelaxed())
                     break;
@@ -2518,10 +2531,14 @@ int FileOperations::extractArchive(const QString &archivePath, const QString &de
                     outputLines.append(chunk);
                 }
                 if (byteBased) {
-                    if (sizeScanTimer.elapsed() >= 250) {
-                        sizeScanTimer.restart();
+                    if (sizeScanTimer.elapsed() >= scanIntervalMs) {
+                        QElapsedTimer scanCost;
+                        scanCost.start();
                         const qint64 extracted =
                             qMax<qint64>(dirTotalBytes(destination) - baselineBytes, 0);
+                        // Back off automatically on large destination folders so we never hammer disk.
+                        scanIntervalMs = qBound(qint64(250), qint64(scanCost.elapsed() * 5), qint64(5000));
+                        sizeScanTimer.restart();
                         processed = qMax(processed, extracted);
                         report(static_cast<int>(processed >> 16),
                                static_cast<int>(reportTotal), {});
