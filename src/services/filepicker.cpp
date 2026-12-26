@@ -113,8 +113,14 @@ void FilePicker::setFilterIndex(int value)
 {
     if (value == m_filterIndex)
         return;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    beginFilterChange();
+    m_filterIndex = value;
+    endFilterChange(QSortFilterProxyModel::Direction::Rows);
+#else
     m_filterIndex = value;
     invalidateFilter();
+#endif
     emit filterIndexChanged();
 }
 bool FilePicker::filterAcceptsRow(int row, const QModelIndex &) const

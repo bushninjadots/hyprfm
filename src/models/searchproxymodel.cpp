@@ -18,6 +18,9 @@ QString SearchProxyModel::searchQuery() const { return m_searchQuery; }
 void SearchProxyModel::setSearchQuery(const QString &query)
 {
     if (m_searchQuery == query) return;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    beginFilterChange();
+#endif
     m_searchQuery = query;
 
     m_isGlob = query.contains('*') || query.contains('?') || query.contains('[')
@@ -28,7 +31,11 @@ void SearchProxyModel::setSearchQuery(const QString &query)
         m_regex = QRegularExpression(pattern, QRegularExpression::CaseInsensitiveOption);
     }
 
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    endFilterChange(QSortFilterProxyModel::Direction::Rows);
+#else
     invalidateFilter();
+#endif
     emit searchQueryChanged();
     emit searchActiveChanged();
 }
@@ -38,8 +45,14 @@ QString SearchProxyModel::fileTypeFilter() const { return m_fileTypeFilter; }
 void SearchProxyModel::setFileTypeFilter(const QString &filter)
 {
     if (m_fileTypeFilter == filter) return;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    beginFilterChange();
+    m_fileTypeFilter = filter;
+    endFilterChange(QSortFilterProxyModel::Direction::Rows);
+#else
     m_fileTypeFilter = filter;
     invalidateFilter();
+#endif
     emit fileTypeFilterChanged();
     emit searchActiveChanged();
 }
@@ -49,8 +62,14 @@ QString SearchProxyModel::dateFilter() const { return m_dateFilter; }
 void SearchProxyModel::setDateFilter(const QString &filter)
 {
     if (m_dateFilter == filter) return;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    beginFilterChange();
+    m_dateFilter = filter;
+    endFilterChange(QSortFilterProxyModel::Direction::Rows);
+#else
     m_dateFilter = filter;
     invalidateFilter();
+#endif
     emit dateFilterChanged();
     emit searchActiveChanged();
 }
@@ -60,8 +79,14 @@ QString SearchProxyModel::sizeFilter() const { return m_sizeFilter; }
 void SearchProxyModel::setSizeFilter(const QString &filter)
 {
     if (m_sizeFilter == filter) return;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    beginFilterChange();
+    m_sizeFilter = filter;
+    endFilterChange(QSortFilterProxyModel::Direction::Rows);
+#else
     m_sizeFilter = filter;
     invalidateFilter();
+#endif
     emit sizeFilterChanged();
     emit searchActiveChanged();
 }
@@ -81,13 +106,20 @@ void SearchProxyModel::switchSourceModel(QAbstractItemModel *model)
 
 void SearchProxyModel::clearSearch()
 {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    beginFilterChange();
+#endif
     m_searchQuery.clear();
     m_fileTypeFilter.clear();
     m_dateFilter.clear();
     m_sizeFilter.clear();
     m_isGlob = false;
     m_regex = QRegularExpression();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    endFilterChange(QSortFilterProxyModel::Direction::Rows);
+#else
     invalidateFilter();
+#endif
     emit searchQueryChanged();
     emit fileTypeFilterChanged();
     emit dateFilterChanged();
@@ -149,6 +181,9 @@ void SearchProxyModel::setZapPatterns(const QStringList &patterns)
 {
     if (m_zapPatterns == patterns)
         return;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    beginFilterChange();
+#endif
     m_zapPatterns = patterns;
     m_zapRegexes.clear();
     for (const QString &p : patterns) {
@@ -157,7 +192,11 @@ void SearchProxyModel::setZapPatterns(const QStringList &patterns)
             m_zapRegexes.append(QRegularExpression(QRegularExpression::wildcardToRegularExpression(trimmed),
                                                    QRegularExpression::CaseInsensitiveOption));
     }
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    endFilterChange(QSortFilterProxyModel::Direction::Rows);
+#else
     invalidateFilter();
+#endif
     emit zapChanged();
     emit countChanged();
 }
@@ -166,9 +205,16 @@ void SearchProxyModel::setZapPaths(const QStringList &paths)
 {
     if (m_zapPaths == paths)
         return;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    beginFilterChange();
+    m_zapPaths = paths;
+    m_zapPathSet = QSet<QString>(paths.cbegin(), paths.cend());
+    endFilterChange(QSortFilterProxyModel::Direction::Rows);
+#else
     m_zapPaths = paths;
     m_zapPathSet = QSet<QString>(paths.cbegin(), paths.cend());
     invalidateFilter();
+#endif
     emit zapChanged();
     emit countChanged();
 }
@@ -177,8 +223,14 @@ void SearchProxyModel::setZapRevealed(bool revealed)
 {
     if (m_zapRevealed == revealed)
         return;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    beginFilterChange();
+    m_zapRevealed = revealed;
+    endFilterChange(QSortFilterProxyModel::Direction::Rows);
+#else
     m_zapRevealed = revealed;
     invalidateFilter();
+#endif
     emit zapChanged();
     emit countChanged();
 }
