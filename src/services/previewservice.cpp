@@ -12,6 +12,7 @@
 #include <QFontDatabase>
 #include <QFontInfo>
 #include <QProcess>
+#include <QElapsedTimer>
 #include <QRegularExpression>
 #include <QRawFont>
 #include <QStandardPaths>
@@ -250,7 +251,14 @@ namespace {
 QByteArray readBoundedOutput(QProcess &proc, qint64 readLimit)
 {
     QByteArray data;
+    QElapsedTimer deadline;
+    deadline.start();
     while (proc.state() != QProcess::NotRunning) {
+        if (deadline.elapsed() >= 10000) {
+            proc.kill();
+            proc.waitForFinished(1000);
+            break;
+        }
         if (!proc.waitForReadyRead(100))
             proc.waitForFinished(100);
         data += proc.readAllStandardOutput();
@@ -261,6 +269,8 @@ QByteArray readBoundedOutput(QProcess &proc, qint64 readLimit)
         }
     }
     data += proc.readAllStandardOutput();
+    if (data.size() > readLimit)
+        data.truncate(readLimit);
     return data;
 }
 
@@ -640,6 +650,8 @@ void PreviewService::requestPreview(const QString &requester, const QString &pat
     }
 
     m_pool->start([this, requester, path, kind, password, generation]() {
+        if (!isCurrent(requester, generation))
+            return;
         const QVariantMap data = buildPreview(path, kind, password);
 
         // Cheap early-out so a superseded worker doesn't queue a no-op onto
@@ -802,19 +814,19 @@ QVariantMap PreviewService::loadArchivePreview(const QString &path, int maxEntri
         args = {"-Z1", path};
     } else if (lower.endsWith(".tar.zst") || lower.endsWith(".tzst")) {
         program = "tar";
-        args = {"--zstd", "-tf", path};
+        args = {"--zstd", "-tf", "--", path};
     } else if (lower.endsWith(".tar.gz") || lower.endsWith(".tgz")) {
         program = "tar";
-        args = {"-tzf", path};
+        args = {"-tzf", "--", path};
     } else if (lower.endsWith(".tar.xz") || lower.endsWith(".txz")) {
         program = "tar";
-        args = {"-tJf", path};
+        args = {"-tJf", "--", path};
     } else if (lower.endsWith(".tar.bz2") || lower.endsWith(".tbz2")) {
         program = "tar";
-        args = {"-tjf", path};
+        args = {"-tjf", "--", path};
     } else if (lower.endsWith(".tar")) {
         program = "tar";
-        args = {"-tf", path};
+        args = {"-tf", "--", path};
 } else if (lower.endsWith(".7z") || lower.endsWith(".rar")) {
         // Always pass -p so 7z never waits for interactive input: an archive
         // without a password ignores it, an encrypted one fails immediately.
@@ -827,12 +839,15 @@ QVariantMap PreviewService::loadArchivePreview(const QString &path, int maxEntri
 
     QProcess proc;
     proc.start(program, args);
-    if (!proc.waitForFinished(10000)) {
+    if (!proc.waitForStarted(5000)) {
         result["error"] = "Could not list archive contents";
         return result;
     }
 
-    if (proc.exitCode() != 0) {
+    constexpr qint64 kMaxArchiveListBytes = 4 * 1024 * 1024;
+    const QByteArray rawOutput = readBoundedOutput(proc, kMaxArchiveListBytes);
+
+    if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
         const QString errorText = QString::fromUtf8(proc.readAllStandardError());
         if (errorText.contains(QLatin1String("password"), Qt::CaseInsensitive)
             || errorText.contains(QLatin1String("passphrase"), Qt::CaseInsensitive)
@@ -845,7 +860,7 @@ QVariantMap PreviewService::loadArchivePreview(const QString &path, int maxEntri
         return result;
     }
 
-    const QString output = QString::fromUtf8(proc.readAllStandardOutput());
+    const QString output = QString::fromUtf8(rawOutput);
     QStringList entries;
     bool truncated = false;
 

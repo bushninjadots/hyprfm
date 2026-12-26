@@ -89,5 +89,5 @@ void RemoteAccessService::connectToLocation(const QString &uri)
         settle(false, process->errorString());
     });
 
-    process->start(QStringLiteral("gio"), {QStringLiteral("mount"), trimmedUri});
+    process->start(QStringLiteral("gio"), {QStringLiteral("mount"), QStringLiteral("--"), trimmedUri});
 }
