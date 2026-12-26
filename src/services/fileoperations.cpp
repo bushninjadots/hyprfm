@@ -957,34 +957,34 @@ bool archiveExtractCommand(const QString &archivePath, const QString &destinatio
     case ArchiveKind::Zip:
         *program = QStringLiteral("unzip");
         *args = {QStringLiteral("-o"), QStringLiteral("-P"), pass,
-                 QStringLiteral("--"), archivePath,
-                 QStringLiteral("-d"), destination};
+                 QStringLiteral("-d"), destination,
+                 QStringLiteral("--"), archivePath};
         return true;
     case ArchiveKind::TarZst:
         *program = QStringLiteral("tar");
-        *args = {QStringLiteral("--zstd"), QStringLiteral("-xf"),
-                 QStringLiteral("--"), archivePath,
-                 QStringLiteral("-C"), destination};
+        *args = {QStringLiteral("--zstd"), QStringLiteral("-x"),
+                 QStringLiteral("-C"), destination,
+                 QStringLiteral("--file=") + archivePath};
         return true;
     case ArchiveKind::TarGz:
         *program = QStringLiteral("tar");
-        *args = {QStringLiteral("-xzf"), QStringLiteral("--"), archivePath,
-                 QStringLiteral("-C"), destination};
+        *args = {QStringLiteral("-xz"), QStringLiteral("-C"), destination,
+                 QStringLiteral("--file=") + archivePath};
         return true;
     case ArchiveKind::TarXz:
         *program = QStringLiteral("tar");
-        *args = {QStringLiteral("-xJf"), QStringLiteral("--"), archivePath,
-                 QStringLiteral("-C"), destination};
+        *args = {QStringLiteral("-xJ"), QStringLiteral("-C"), destination,
+                 QStringLiteral("--file=") + archivePath};
         return true;
     case ArchiveKind::TarBz2:
         *program = QStringLiteral("tar");
-        *args = {QStringLiteral("-xjf"), QStringLiteral("--"), archivePath,
-                 QStringLiteral("-C"), destination};
+        *args = {QStringLiteral("-xj"), QStringLiteral("-C"), destination,
+                 QStringLiteral("--file=") + archivePath};
         return true;
     case ArchiveKind::Tar:
         *program = QStringLiteral("tar");
-        *args = {QStringLiteral("-xf"), QStringLiteral("--"), archivePath,
-                 QStringLiteral("-C"), destination};
+        *args = {QStringLiteral("-x"), QStringLiteral("-C"), destination,
+                 QStringLiteral("--file=") + archivePath};
         return true;
     case ArchiveKind::Gz:
         *program = QStringLiteral("gunzip");
@@ -1011,8 +1011,8 @@ bool archiveExtractCommand(const QString &archivePath, const QString &destinatio
             // bsdtar cannot decrypt; it stays as a last resort so unencrypted
             // archives still extract when 7z is not installed.
             *program = QStringLiteral("bsdtar");
-            *args = {QStringLiteral("-xf"), QStringLiteral("--"), archivePath,
-                     QStringLiteral("-C"), destination};
+            *args = {QStringLiteral("-x"), QStringLiteral("-C"), destination,
+                     QStringLiteral("--file=") + archivePath};
             return true;
         }
         return false;
@@ -1035,24 +1035,24 @@ bool archiveListCommand(const QString &archivePath, const QString &password,
         return true;
     case ArchiveKind::TarZst:
         *program = QStringLiteral("tar");
-        *args = {QStringLiteral("--zstd"), QStringLiteral("-tf"),
-                 QStringLiteral("--"), archivePath};
+        *args = {QStringLiteral("--zstd"), QStringLiteral("-t"),
+                 QStringLiteral("--file=") + archivePath};
         return true;
     case ArchiveKind::TarGz:
         *program = QStringLiteral("tar");
-        *args = {QStringLiteral("-tzf"), QStringLiteral("--"), archivePath};
+        *args = {QStringLiteral("-tz"), QStringLiteral("--file=") + archivePath};
         return true;
     case ArchiveKind::TarXz:
         *program = QStringLiteral("tar");
-        *args = {QStringLiteral("-tJf"), QStringLiteral("--"), archivePath};
+        *args = {QStringLiteral("-tJ"), QStringLiteral("--file=") + archivePath};
         return true;
     case ArchiveKind::TarBz2:
         *program = QStringLiteral("tar");
-        *args = {QStringLiteral("-tjf"), QStringLiteral("--"), archivePath};
+        *args = {QStringLiteral("-tj"), QStringLiteral("--file=") + archivePath};
         return true;
     case ArchiveKind::Tar:
         *program = QStringLiteral("tar");
-        *args = {QStringLiteral("-tf"), QStringLiteral("--"), archivePath};
+        *args = {QStringLiteral("-t"), QStringLiteral("--file=") + archivePath};
         return true;
     case ArchiveKind::SevenZip:
     case ArchiveKind::Rar:
@@ -1066,7 +1066,7 @@ bool archiveListCommand(const QString &archivePath, const QString &password,
         }
         if (!QStandardPaths::findExecutable(QStringLiteral("bsdtar")).isEmpty()) {
             *program = QStringLiteral("bsdtar");
-            *args = {QStringLiteral("-tf"), QStringLiteral("--"), archivePath};
+            *args = {QStringLiteral("-t"), QStringLiteral("--file=") + archivePath};
             return true;
         }
         return false;

@@ -814,19 +814,19 @@ QVariantMap PreviewService::loadArchivePreview(const QString &path, int maxEntri
         args = {"-Z1", path};
     } else if (lower.endsWith(".tar.zst") || lower.endsWith(".tzst")) {
         program = "tar";
-        args = {"--zstd", "-tf", "--", path};
+        args = {"--zstd", "-t", QStringLiteral("--file=") + path};
     } else if (lower.endsWith(".tar.gz") || lower.endsWith(".tgz")) {
         program = "tar";
-        args = {"-tzf", "--", path};
+        args = {"-tz", QStringLiteral("--file=") + path};
     } else if (lower.endsWith(".tar.xz") || lower.endsWith(".txz")) {
         program = "tar";
-        args = {"-tJf", "--", path};
+        args = {"-tJ", QStringLiteral("--file=") + path};
     } else if (lower.endsWith(".tar.bz2") || lower.endsWith(".tbz2")) {
         program = "tar";
-        args = {"-tjf", "--", path};
+        args = {"-tj", QStringLiteral("--file=") + path};
     } else if (lower.endsWith(".tar")) {
         program = "tar";
-        args = {"-tf", "--", path};
+        args = {"-t", QStringLiteral("--file=") + path};
 } else if (lower.endsWith(".7z") || lower.endsWith(".rar")) {
         // Always pass -p so 7z never waits for interactive input: an archive
         // without a password ignores it, an encrypted one fails immediately.
